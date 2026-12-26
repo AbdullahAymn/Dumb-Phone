@@ -32,6 +32,7 @@ export default function DrawerScreen() {
   const toggleHidden = useGuardStore((s) => s.toggleHidden);
   const renameApp = useGuardStore((s) => s.renameApp);
   const getDisplayLabel = useGuardStore((s) => s.getDisplayLabel);
+  const getNowMonoMs = useGuardStore((s) => s.getNowMonoMs);
 
   const tokens = getThemeTokens(config.theme);
 
@@ -54,7 +55,7 @@ export default function DrawerScreen() {
   const handleOpenApp = useCallback(
     async (app: InstalledApp) => {
       const nowWall = Date.now();
-      const nowMono = nowWall;
+      const nowMono = getNowMonoMs();
       const decision = evaluateSocialAccess({
         packageName: app.packageName,
         runtime,
@@ -97,7 +98,7 @@ export default function DrawerScreen() {
       await DumbPhoneService.launchApp(app.packageName);
       setFeedback(`Launched ${getDisplayLabel(app.packageName, app.label)}`);
     },
-    [runtime, config, upcomingVacation, exceptions, router, getDisplayLabel]
+    [runtime, config, upcomingVacation, exceptions, router, getDisplayLabel, getNowMonoMs]
   );
 
   const handleQueryChange = (text: string) => {
@@ -122,9 +123,10 @@ export default function DrawerScreen() {
     }
     if (config.guardedPackages.includes(app.packageName)) {
       const nowWall = Date.now();
+      const nowMono = getNowMonoMs();
       if (isVacationActiveNow(upcomingVacation, nowWall)) return 'break pass';
-      if (runtime.cooldownUntilMonoMs !== null && nowWall < runtime.cooldownUntilMonoMs) {
-        return `locked · ${formatMMSS(Math.ceil((runtime.cooldownUntilMonoMs - nowWall) / 1000))}`;
+      if (runtime.cooldownUntilMonoMs !== null && nowMono < runtime.cooldownUntilMonoMs) {
+        return `locked · ${formatMMSS(Math.ceil((runtime.cooldownUntilMonoMs - nowMono) / 1000))}`;
       }
       return `${Math.floor(runtime.baseQuotaRemainingSeconds / 60)}m pool`;
     }

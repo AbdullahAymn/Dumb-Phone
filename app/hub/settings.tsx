@@ -19,6 +19,7 @@ export default function SettingsScreen() {
   const updateRule = useGuardStore((s) => s.updateRule);
   const cancelRelaxation = useGuardStore((s) => s.cancelRelaxation);
   const wipeAllData = useGuardStore((s) => s.wipeAllData);
+  const getNowMonoMs = useGuardStore((s) => s.getNowMonoMs);
   const tokens = getThemeTokens(config.theme);
 
   const applyWithFeedback = async (
@@ -49,7 +50,7 @@ export default function SettingsScreen() {
 
       <ScrollView>
         {pendingRelaxations.map((item) => {
-          const leftSec = Math.max(0, Math.ceil((item.activatesAtMonoMs - Date.now()) / 1000));
+          const leftSec = Math.max(0, Math.ceil((item.activatesAtMonoMs - getNowMonoMs()) / 1000));
           return (
             <View
               key={item.key}

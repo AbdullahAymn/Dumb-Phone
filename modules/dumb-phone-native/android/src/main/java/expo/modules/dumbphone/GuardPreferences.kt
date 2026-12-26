@@ -84,6 +84,71 @@ object GuardPreferences {
     }
   }
 
+  fun getCooldownDurationMs(context: Context): Long {
+    val raw = loadSnapshotJson(context) ?: return 20L * 60L * 1000L
+    return try {
+      val secs = JSONObject(raw).optJSONObject("config")?.optLong("cooldownSeconds", 1200L) ?: 1200L
+      secs.coerceAtLeast(60L) * 1000L
+    } catch (_: Exception) {
+      20L * 60L * 1000L
+    }
+  }
+
+  fun isBaseQuotaAvailable(context: Context): Boolean {
+    val raw = loadSnapshotJson(context) ?: return true
+    return try {
+      val runtime = JSONObject(raw).optJSONObject("runtime") ?: return true
+      runtime.optInt("baseQuotaRemainingSeconds", 0) > 0
+    } catch (_: Exception) {
+      true
+    }
+  }
+
+  fun canUseOvertime(context: Context): Boolean {
+    val raw = loadSnapshotJson(context) ?: return false
+    return try {
+      val root = JSONObject(raw)
+      val cfg = root.optJSONObject("config") ?: return false
+      if (cfg.optBoolean("overtimeUncapped", false)) return true
+      val maxBursts = cfg.optInt("maxOvertimeBursts", 3)
+      val used = root.optJSONObject("runtime")?.optInt("overtimeBurstsUsedToday", 0) ?: 0
+      used < maxBursts
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  fun getActiveExceptionRemaining(context: Context, pkg: String, nowMonoMs: Long): Int {
+    val raw = loadSnapshotJson(context) ?: return 0
+    return try {
+      val rec = JSONObject(raw).optJSONObject("exceptions")?.optJSONObject(pkg) ?: return 0
+      val windowEnd = rec.optLong("expiresAtWindowMonoMs", 0L)
+      val remaining = rec.optInt("remainingActiveSeconds", 0)
+      if (nowMonoMs < windowEnd && remaining > 0) remaining else 0
+    } catch (_: Exception) {
+      0
+    }
+  }
+
+  fun decrementActiveException(context: Context, pkg: String, nowMonoMs: Long): Int {
+    val raw = loadSnapshotJson(context) ?: return 0
+    return try {
+      val root = JSONObject(raw)
+      val rec = root.optJSONObject("exceptions")?.optJSONObject(pkg) ?: return 0
+      val windowEnd = rec.optLong("expiresAtWindowMonoMs", 0L)
+      val next = if (nowMonoMs >= windowEnd) {
+        0
+      } else {
+        (rec.optInt("remainingActiveSeconds", 0) - 1).coerceAtLeast(0)
+      }
+      rec.put("remainingActiveSeconds", next)
+      saveSnapshotJson(context, root.toString())
+      next
+    } catch (_: Exception) {
+      0
+    }
+  }
+
   fun getCooldownUntilMonoMs(context: Context): Long {
     val raw = loadSnapshotJson(context) ?: return 0L
     return try {

@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DumbPhoneService } from '../src/native/DumbPhoneService';
 import { useGuardStore } from '../src/store/useGuardStore';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -71,5 +72,40 @@ describe('Expo Config Plugin & Guard Store integration', () => {
     const shortened = await useGuardStore.getState().shortenVacation(24);
     expect(shortened.ok).toBe(true);
     expect(useGuardStore.getState().upcomingVacation?.durationHours).toBe(144);
+  });
+
+  it('aligns JS store monotonic timestamps to native boot-uptime timeline', async () => {
+    const bootMono = 5_000_000;
+    const spy = vi.spyOn(DumbPhoneService, 'getMonotonicClock').mockResolvedValue({
+      wallTimeMs: Date.now(),
+      elapsedRealtimeMs: bootMono,
+      bootCount: 42,
+      cumulativeElapsedMs: bootMono,
+      tamperSuspected: false,
+    });
+
+    await useGuardStore.getState().wipeAllData();
+    await useGuardStore.getState().hydrate();
+
+    const alignedNow = useGuardStore.getState().getNowMonoMs();
+    expect(alignedNow).toBeGreaterThanOrEqual(bootMono - 500);
+    expect(alignedNow).toBeLessThan(bootMono + 5_000);
+
+    await useGuardStore.getState().forceHardClose('com.instagram.android');
+    const cdUntil = useGuardStore.getState().runtime.cooldownUntilMonoMs ?? 0;
+    expect(cdUntil - alignedNow).toBeGreaterThanOrEqual(1_199_000);
+    expect(cdUntil - alignedNow).toBeLessThanOrEqual(1_205_000);
+
+    await useGuardStore.getState().requestEmergencyException('com.instagram.android', 'Work urgent');
+    const exc = useGuardStore.getState().exceptions['com.instagram.android'];
+    expect(exc?.activatedAtMonoMs).toBeGreaterThanOrEqual(bootMono - 500);
+    expect(exc?.activatedAtMonoMs).toBeLessThan(bootMono + 5_000);
+
+    await useGuardStore.getState().updateRule('baseQuotaSeconds', 1800);
+    const pending = useGuardStore.getState().pendingRelaxations[0];
+    expect(pending?.activatesAtMonoMs ?? 0).toBeGreaterThanOrEqual(bootMono + 86_399_000);
+    expect(pending?.activatesAtMonoMs ?? 0).toBeLessThan(bootMono + 86_405_000);
+
+    spy.mockRestore();
   });
 });

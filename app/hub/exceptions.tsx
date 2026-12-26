@@ -17,19 +17,21 @@ export default function ExceptionsScreen() {
   const router = useRouter();
   const [confirmPkg, setConfirmPkg] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [nowMono, setNowMono] = useState(() => Date.now());
 
   const config = useGuardStore((s) => s.config);
   const exceptions = useGuardStore((s) => s.exceptions);
   const installedApps = useGuardStore((s) => s.installedApps);
   const requestEmergencyException = useGuardStore((s) => s.requestEmergencyException);
   const getDisplayLabel = useGuardStore((s) => s.getDisplayLabel);
+  const getNowMonoMs = useGuardStore((s) => s.getNowMonoMs);
   const tokens = getThemeTokens(config.theme);
 
+  const [nowMono, setNowMono] = useState(() => getNowMonoMs());
+
   useEffect(() => {
-    const id = setInterval(() => setNowMono(Date.now()), 1000);
+    const id = setInterval(() => setNowMono(getNowMonoMs()), 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [getNowMonoMs]);
 
   const handleConfirm = async (pkg: string, reason: string) => {
     const res = await requestEmergencyException(pkg, reason, nowMono);

@@ -47,6 +47,7 @@ export interface GuardStoreState {
   lastCompletedVacationEndWallMs: number | null;
   pendingRelaxations: PendingRelaxation[];
   clockAnchor: ClockAnchor;
+  clockOffsetMs: number;
   clockTamperSuspected: boolean;
   installedApps: InstalledApp[];
   permissions: PermissionStatus;
@@ -118,6 +119,7 @@ export interface GuardStoreState {
   clearDigest(): Promise<void>;
   wipeAllData(): Promise<void>;
   getDisplayLabel(packageName: string, fallback: string): string;
+  getNowMonoMs(): number;
 }
 
 function buildSnapshot(state: GuardStoreState): GuardPersistedSnapshot {
@@ -171,6 +173,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
   lastCompletedVacationEndWallMs: seed.lastCompletedVacationEndWallMs,
   pendingRelaxations: seed.pendingRelaxations,
   clockAnchor: seed.clockAnchor,
+  clockOffsetMs: 0,
   clockTamperSuspected: false,
   installedApps: [],
   permissions: {
@@ -211,6 +214,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
         const effectiveMono = clockRead.tamperSuspected
           ? parsed.clockAnchor.cumulativeElapsedMs
           : clockRead.effectiveCumulativeMs;
+        const clockOffsetMs = effectiveMono - Date.now();
 
         const mergedConfig: GuardRulesConfig = { ...DEFAULT_CONFIG, ...parsed.config };
         const promoted = promoteMatureRelaxations(
@@ -252,6 +256,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
           clockAnchor: clockRead.tamperSuspected
             ? parsed.clockAnchor
             : createClockAnchor(nowWall, clock.elapsedRealtimeMs, clock.bootCount, effectiveMono),
+          clockOffsetMs,
           clockTamperSuspected: !intact || clockRead.tamperSuspected || clock.tamperSuspected,
           installedApps: apps,
           permissions: perms,
@@ -280,6 +285,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
       lastCompletedVacationEndWallMs: null,
       pendingRelaxations: [],
       clockAnchor: createClockAnchor(nowWall, clock.elapsedRealtimeMs, clock.bootCount, nowMono),
+      clockOffsetMs: nowMono - Date.now(),
       clockTamperSuspected: clock.tamperSuspected,
       installedApps: apps,
       permissions: perms,
@@ -291,14 +297,23 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
   },
 
   async refreshDeviceState() {
-    const [apps, perms, digest, screenTimeMinutes, batteryLevel] = await Promise.all([
+    const [apps, perms, digest, screenTimeMinutes, batteryLevel, clock] = await Promise.all([
       DumbPhoneService.getInstalledApps(),
       DumbPhoneService.getPermissionStatus(),
       DumbPhoneService.getDigestNotifications(),
       DumbPhoneService.getTodayScreenTimeMinutes(get().config.dayResetHour),
       DumbPhoneService.getBatteryLevel(),
+      DumbPhoneService.getMonotonicClock(),
     ]);
-    set({ installedApps: apps, permissions: perms, digest, screenTimeMinutes, batteryLevel });
+    set({
+      installedApps: apps,
+      permissions: perms,
+      digest,
+      screenTimeMinutes,
+      batteryLevel,
+      clockOffsetMs: clock.cumulativeElapsedMs - Date.now(),
+      clockTamperSuspected: get().clockTamperSuspected || clock.tamperSuspected,
+    });
   },
 
   completeOnboarding() {
@@ -320,14 +335,15 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     await persist(get());
   },
 
-  async updateRule(key, newValue, nowMonoMs = Date.now()) {
+  async updateRule(key, newValue, nowMonoMs) {
     const s = get();
+    const effectiveMono = nowMonoMs ?? s.getNowMonoMs();
     const result = applyOrQueueRuleChange({
       config: s.config,
       pendingRelaxations: s.pendingRelaxations,
       key,
       newValue,
-      nowMonoMs,
+      nowMonoMs: effectiveMono,
     });
     set({
       config: result.config,
@@ -452,7 +468,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     intent,
     bypassBoredom = false,
     nowWallMs = Date.now(),
-    nowMonoMs = Date.now()
+    nowMonoMs
   ) {
     const s = get();
     const res = completeGateAndStartSession({
@@ -462,7 +478,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
       runtime: s.runtime,
       config: s.config,
       nowWallMs,
-      nowMonoMs,
+      nowMonoMs: nowMonoMs ?? s.getNowMonoMs(),
       bypassBoredom,
     });
     set({ runtime: res.runtime });
@@ -475,16 +491,12 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     await persist(get());
   },
 
-  async tickSession(
-    foregroundPackage,
-    elapsedSeconds,
-    nowWallMs = Date.now(),
-    nowMonoMs = Date.now()
-  ) {
+  async tickSession(foregroundPackage, elapsedSeconds, nowWallMs = Date.now(), nowMonoMs) {
     const s = get();
+    const effectiveMono = nowMonoMs ?? s.getNowMonoMs();
     if (
       isVacationActiveNow(s.upcomingVacation, nowWallMs) ||
-      isExceptionActiveForPackage(s.exceptions, foregroundPackage, nowMonoMs)
+      isExceptionActiveForPackage(s.exceptions, foregroundPackage, effectiveMono)
     ) {
       return { hardClosed: false };
     }
@@ -496,7 +508,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
       isKeyguardLocked: false,
       foregroundPackage,
       nowWallMs,
-      nowMonoMs,
+      nowMonoMs: effectiveMono,
     });
     set({ runtime: res.runtime });
     await persist(get());
@@ -505,13 +517,14 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
 
   async forceHardClose(packageName) {
     const nowWall = Date.now();
+    const nowMono = get().getNowMonoMs();
     set((s) => ({
-      runtime: triggerHardClose(s.runtime, s.config, packageName, nowWall, nowWall),
+      runtime: triggerHardClose(s.runtime, s.config, packageName, nowWall, nowMono),
     }));
     await persist(get());
   },
 
-  async requestEmergencyException(packageName, reason, nowMonoMs = Date.now()) {
+  async requestEmergencyException(packageName, reason, nowMonoMs) {
     const s = get();
     try {
       const res = activateEmergencyException({
@@ -519,7 +532,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
         packageName,
         reason,
         config: s.config,
-        nowMonoMs,
+        nowMonoMs: nowMonoMs ?? s.getNowMonoMs(),
       });
       if (!res.ok) return { ok: false, error: res.error };
       set({ exceptions: res.exceptions });
@@ -530,12 +543,12 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     }
   },
 
-  async bookVacation(startWallTimeMs, durationHours, nowWallMs = Date.now(), nowMonoMs = Date.now()) {
+  async bookVacation(startWallTimeMs, durationHours, nowWallMs = Date.now(), nowMonoMs) {
     const s = get();
     const res = scheduleVacationBreak({
       id: `vac-${nowWallMs}`,
       nowWallMs,
-      nowMonoMs,
+      nowMonoMs: nowMonoMs ?? s.getNowMonoMs(),
       startWallTimeMs,
       durationHours,
       config: s.config,
@@ -575,7 +588,14 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
 
   async wipeAllData() {
     await DumbPhoneService.wipeAllData();
+    const clock = await DumbPhoneService.getMonotonicClock();
     const fresh = initialSnapshot();
+    const anchor = createClockAnchor(
+      clock.wallTimeMs,
+      clock.elapsedRealtimeMs,
+      clock.bootCount,
+      clock.cumulativeElapsedMs
+    );
     set({
       config: fresh.config,
       runtime: fresh.runtime,
@@ -583,7 +603,8 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
       upcomingVacation: null,
       lastCompletedVacationEndWallMs: null,
       pendingRelaxations: [],
-      clockAnchor: fresh.clockAnchor,
+      clockAnchor: anchor,
+      clockOffsetMs: clock.cumulativeElapsedMs - Date.now(),
       clockTamperSuspected: false,
       digest: [],
     });
@@ -592,5 +613,9 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
 
   getDisplayLabel(packageName, fallback) {
     return get().config.renamedApps[packageName] ?? fallback;
+  },
+
+  getNowMonoMs() {
+    return Math.max(0, Date.now() + get().clockOffsetMs);
   },
 }));

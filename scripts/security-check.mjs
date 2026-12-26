@@ -104,6 +104,20 @@ const a11yKt = readText(
 check(a11yKt.includes('isPassword'), 'GuardAccessibilityService ignores password fields (OWASP M6)');
 check(a11yKt.includes('SafetyAllowlist'), 'GuardAccessibilityService enforces SafetyAllowlist');
 check(a11yKt.includes('RedirectCircuitBreaker'), 'GuardAccessibilityService uses RedirectCircuitBreaker');
+check(
+  a11yKt.includes('RECEIVER_NOT_EXPORTED'),
+  'GuardAccessibilityService registers screen receiver with RECEIVER_NOT_EXPORTED (Android 14+ / OWASP M8)'
+);
+check(
+  a11yKt.includes('getActiveExceptionRemaining'),
+  'GuardAccessibilityService honors active 72h single-app emergency exceptions'
+);
+
+const storeTs = readText('src/store/useGuardStore.ts');
+check(
+  storeTs.includes('getNowMonoMs'),
+  'useGuardStore unifies monotonic clock timeline with Kotlin MonotonicClockGuard'
+);
 
 const overlayKt = readText(
   'modules/dumb-phone-native/android/src/main/java/expo/modules/dumbphone/FloatingTimerOverlay.kt'

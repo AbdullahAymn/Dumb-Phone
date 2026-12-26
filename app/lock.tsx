@@ -22,14 +22,15 @@ export default function LockScreen() {
 
   const config = useGuardStore((s) => s.config);
   const runtime = useGuardStore((s) => s.runtime);
+  const getNowMonoMs = useGuardStore((s) => s.getNowMonoMs);
   const tokens = getThemeTokens(config.theme);
 
-  const [nowMono, setNowMono] = useState(() => Date.now());
+  const [nowMono, setNowMono] = useState(() => getNowMonoMs());
 
   useEffect(() => {
-    const id = setInterval(() => setNowMono(Date.now()), 1000);
+    const id = setInterval(() => setNowMono(getNowMonoMs()), 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [getNowMonoMs]);
 
   const quotaState = getGuardQuotaState(runtime, config, nowMono);
   const cooldownLeft = getCooldownRemainingSeconds(runtime, nowMono);
@@ -74,8 +75,8 @@ export default function LockScreen() {
   }
 
   if (isExhausted) {
-    const resetMs = getNextDayResetMs(nowMono, config.dayResetHour);
-    const resetSec = Math.max(0, Math.floor((resetMs - nowMono) / 1000));
+    const resetMs = getNextDayResetMs(Date.now(), config.dayResetHour);
+    const resetSec = Math.max(0, Math.floor((resetMs - Date.now()) / 1000));
     return (
       <ScreenContainer tokens={tokens} style={styles.center}>
         <Text style={[styles.badge, { color: tokens.critical, borderColor: tokens.critical }]}>

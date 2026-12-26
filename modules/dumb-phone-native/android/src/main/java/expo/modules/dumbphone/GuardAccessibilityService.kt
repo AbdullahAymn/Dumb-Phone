@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,6 +35,7 @@ class GuardAccessibilityService : AccessibilityService() {
   private lateinit var overlay: FloatingTimerOverlay
   private var tickerJob: Job? = null
   private var currentGuardedPkg: String? = null
+  private var currentTickerIsException: Boolean = false
 
   private val shortFormViewIds: Map<String, List<String>> = mapOf(
     "com.google.android.youtube" to listOf(
@@ -57,7 +59,7 @@ class GuardAccessibilityService : AccessibilityService() {
         Intent.ACTION_SCREEN_OFF -> stopTickerAndHide()
         Intent.ACTION_USER_PRESENT -> {
           val pkg = currentGuardedPkg ?: return
-          startTickerIfEligible(pkg)
+          startTickerIfEligible(pkg, currentTickerIsException)
         }
       }
     }
@@ -70,7 +72,12 @@ class GuardAccessibilityService : AccessibilityService() {
       addAction(Intent.ACTION_SCREEN_OFF)
       addAction(Intent.ACTION_USER_PRESENT)
     }
-    registerReceiver(screenStateReceiver, filter)
+    ContextCompat.registerReceiver(
+      this,
+      screenStateReceiver,
+      filter,
+      ContextCompat.RECEIVER_NOT_EXPORTED
+    )
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -112,6 +119,16 @@ class GuardAccessibilityService : AccessibilityService() {
     }
 
     val clock = MonotonicClockGuard.readAndUpdate(this)
+
+    // 1. Active single-app 72h Emergency Exception overrides shared cooldown/exhausted locks.
+    val excRemaining = GuardPreferences.getActiveExceptionRemaining(this, pkg, clock.cumulativeElapsedMs)
+    if (excRemaining > 0) {
+      currentGuardedPkg = pkg
+      startTickerIfEligible(pkg, isException = true)
+      return
+    }
+
+    // 2. Active mandatory shared cooldown locks every guarded app.
     val cooldownUntil = GuardPreferences.getCooldownUntilMonoMs(this)
     if (cooldownUntil > 0L && clock.cumulativeElapsedMs < cooldownUntil) {
       stopTickerAndHide()
@@ -119,44 +136,68 @@ class GuardAccessibilityService : AccessibilityService() {
       return
     }
 
+    // 3. Active base or overtime session continues ticking with floating pill.
     val remaining = GuardPreferences.getActiveSessionRemaining(this)
     if (remaining > 0) {
       currentGuardedPkg = pkg
-      startTickerIfEligible(pkg)
-    } else {
-      stopTickerAndHide()
-      openRoute("gate", pkg, "base")
+      startTickerIfEligible(pkg, isException = false)
+      return
+    }
+
+    // 4. No active session or cooldown: route based on base quota / overtime / exhausted state.
+    stopTickerAndHide()
+    when {
+      GuardPreferences.isBaseQuotaAvailable(this) -> openRoute("gate", pkg, "base")
+      GuardPreferences.canUseOvertime(this) -> enforceHardClose(pkg, "cooldown")
+      else -> enforceHardClose(pkg, "exhausted")
     }
   }
 
-  private fun startTickerIfEligible(pkg: String) {
+  private fun startTickerIfEligible(pkg: String, isException: Boolean) {
     if (!isScreenUnlockedAndInteractive()) {
       stopTickerAndHide()
       return
     }
-    if (tickerJob?.isActive == true && currentGuardedPkg == pkg) return
+    if (tickerJob?.isActive == true && currentGuardedPkg == pkg && currentTickerIsException == isException) {
+      return
+    }
 
     tickerJob?.cancel()
     currentGuardedPkg = pkg
+    currentTickerIsException = isException
     tickerJob = serviceScope.launch {
       while (isActive) {
         if (!isScreenUnlockedAndInteractive() || GuardPreferences.isVacationActiveNow(this@GuardAccessibilityService)) {
           stopTickerAndHide()
           break
         }
-        val nextRemaining = GuardPreferences.decrementActiveSession(this@GuardAccessibilityService)
-        overlay.showOrUpdate(nextRemaining)
-        if (nextRemaining <= 0) {
-          val clock = MonotonicClockGuard.readAndUpdate(this@GuardAccessibilityService)
-          val cooldownMs = 20L * 60L * 1000L
-          GuardPreferences.setCooldownUntilMonoMs(
+        val tickClock = MonotonicClockGuard.readAndUpdate(this@GuardAccessibilityService)
+        if (isException) {
+          val excLeft = GuardPreferences.decrementActiveException(
             this@GuardAccessibilityService,
-            clock.cumulativeElapsedMs + cooldownMs,
-            pkg
+            pkg,
+            tickClock.cumulativeElapsedMs
           )
-          stopTickerAndHide()
-          enforceHardClose(pkg, "cooldown")
-          break
+          overlay.showOrUpdate(excLeft)
+          if (excLeft <= 0) {
+            stopTickerAndHide()
+            enforceHardClose(pkg, "cooldown")
+            break
+          }
+        } else {
+          val nextRemaining = GuardPreferences.decrementActiveSession(this@GuardAccessibilityService)
+          overlay.showOrUpdate(nextRemaining)
+          if (nextRemaining <= 0) {
+            val cooldownMs = GuardPreferences.getCooldownDurationMs(this@GuardAccessibilityService)
+            GuardPreferences.setCooldownUntilMonoMs(
+              this@GuardAccessibilityService,
+              tickClock.cumulativeElapsedMs + cooldownMs,
+              pkg
+            )
+            stopTickerAndHide()
+            enforceHardClose(pkg, "cooldown")
+            break
+          }
         }
         delay(1000L)
       }
@@ -206,6 +247,7 @@ class GuardAccessibilityService : AccessibilityService() {
     tickerJob?.cancel()
     tickerJob = null
     currentGuardedPkg = null
+    currentTickerIsException = false
     if (::overlay.isInitialized) {
       overlay.hide()
     }
