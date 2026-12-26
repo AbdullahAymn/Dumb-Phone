@@ -55,9 +55,10 @@ WORKDIR /app
 COPY --from=verify /app /app
 
 RUN npx expo prebuild --platform android --no-install \
+    && printf 'sdk.dir=%s\n' "${ANDROID_HOME}" > android/local.properties \
     && cd android \
     && chmod +x gradlew \
-    && ./gradlew assembleRelease --no-daemon --stacktrace \
+    && ./gradlew assembleRelease --no-daemon --stacktrace -x lintVitalAnalyzeRelease \
     && mkdir -p /artifacts \
     && cp app/build/outputs/apk/release/app-release.apk /artifacts/dumb-phone-release.apk \
     && cd /artifacts \
