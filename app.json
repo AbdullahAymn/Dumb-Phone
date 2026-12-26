@@ -1,0 +1,26 @@
+{
+  "expo": {
+    "name": "Dumb-Phone",
+    "slug": "dumb-phone",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "dumbphone",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#000000",
+    "newArchEnabled": true,
+    "android": {
+      "package": "com.abdullahaymn.dumbphone",
+      "backgroundColor": "#000000",
+      "adaptiveIcon": {
+        "backgroundColor": "#000000"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "./plugins/withDumbPhoneAndroid.js"
+    ],
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}
