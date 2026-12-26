@@ -127,13 +127,6 @@ export const DEFAULT_CONFIG: GuardRulesConfig = {
   theme: 'oled',
   guardedPackages: [...DEFAULT_SOCIAL_PACKAGES],
   hiddenPackages: [],
-  favoritePackages: [
-    'com.android.dialer',
-    'com.whatsapp',
-    'com.android.camera',
-    'com.google.android.apps.maps',
-    'com.keep.notes',
-    'com.bank.app',
-  ],
+  favoritePackages: [],
   renamedApps: {},
 };

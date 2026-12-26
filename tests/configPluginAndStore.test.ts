@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_CONFIG } from '../src/engine';
 import { DumbPhoneService } from '../src/native/DumbPhoneService';
 import { useGuardStore } from '../src/store/useGuardStore';
 
@@ -107,5 +108,44 @@ describe('Expo Config Plugin & Guard Store integration', () => {
     expect(pending?.activatesAtMonoMs ?? 0).toBeLessThan(bootMono + 86_405_000);
 
     spy.mockRestore();
+  });
+
+  it('starts with empty favorites, prunes uninstalled ghost packages, and supports add/move/remove/clear', async () => {
+    expect(DEFAULT_CONFIG.favoritePackages).toEqual([]);
+
+    // Inject a legacy v0.2.0 snapshot containing uninstalled ghost apps + a real installed app
+    const current = useGuardStore.getState();
+    const legacySnapshot = {
+      config: {
+        ...current.config,
+        favoritePackages: ['com.ghost.notes', 'com.whatsapp', 'com.fake.missing'],
+      },
+      runtime: current.runtime,
+      exceptions: {},
+      upcomingVacation: null,
+      lastCompletedVacationEndWallMs: null,
+      pendingRelaxations: [],
+      clockAnchor: current.clockAnchor,
+      clockTamperSuspected: false,
+    };
+    await DumbPhoneService.saveSnapshotJson(JSON.stringify(legacySnapshot));
+    await useGuardStore.getState().hydrate();
+    expect(useGuardStore.getState().config.favoritePackages).toEqual(['com.whatsapp']);
+
+    // Add, reorder, remove, clear
+    await useGuardStore.getState().toggleFavorite('com.google.android.apps.maps');
+    await useGuardStore.getState().moveFavorite('com.google.android.apps.maps', 'up');
+    expect(useGuardStore.getState().config.favoritePackages).toEqual([
+      'com.google.android.apps.maps',
+      'com.whatsapp',
+    ]);
+
+    await useGuardStore.getState().removeFavorite('com.whatsapp');
+    expect(useGuardStore.getState().config.favoritePackages).toEqual([
+      'com.google.android.apps.maps',
+    ]);
+
+    await useGuardStore.getState().clearFavorites();
+    expect(useGuardStore.getState().config.favoritePackages).toEqual([]);
   });
 });

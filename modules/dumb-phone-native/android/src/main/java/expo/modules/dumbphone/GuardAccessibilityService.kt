@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -84,14 +85,32 @@ class GuardAccessibilityService : AccessibilityService() {
     if (event == null) return
     val pkg = event.packageName?.toString() ?: return
 
-    // Phone-Safety & OWASP M6: never inspect system/critical packages or password fields.
+    // Phone-Safety & OWASP M6: never inspect password fields.
+    if (event.source?.isPassword == true) {
+      return
+    }
+
+    // Ignore our own FloatingTimerOverlay window events; stop only when user actually opens our Activity.
+    if (pkg == SafetyAllowlist.SELF_PACKAGE) {
+      if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        val cls = event.className?.toString() ?: ""
+        if (cls.contains("Activity", ignoreCase = true)) {
+          stopTickerAndHide()
+        }
+      }
+      return
+    }
+
+    // Ignore transient system UI (status bar, volume slider, gesture bar) and soft keyboards so the timer never flickers.
+    if (pkg == "com.android.systemui" || isInputMethodPackage(pkg)) {
+      return
+    }
+
+    // Other critical system apps (e.g., Phone call screen, Settings) stop the timer cleanly.
     if (SafetyAllowlist.isCriticalSystemPackage(pkg)) {
       if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
         stopTickerAndHide()
       }
-      return
-    }
-    if (event.source?.isPassword == true) {
       return
     }
 
@@ -114,6 +133,11 @@ class GuardAccessibilityService : AccessibilityService() {
 
     val guarded = GuardPreferences.getGuardedPackages(this)
     if (!guarded.contains(pkg) || GuardPreferences.isVacationActiveNow(this)) {
+      // Keep the pill alive if a transient dialog/toast fired while a guarded app is still the active root window.
+      val activeRootPkg = rootInActiveWindow?.packageName?.toString()
+      if (currentGuardedPkg != null && !GuardPreferences.isVacationActiveNow(this) && activeRootPkg == currentGuardedPkg) {
+        return
+      }
       stopTickerAndHide()
       return
     }
@@ -165,8 +189,21 @@ class GuardAccessibilityService : AccessibilityService() {
     tickerJob?.cancel()
     currentGuardedPkg = pkg
     currentTickerIsException = isException
+
+    // Render initial pill immediately before the first 1s delay so there is zero flicker.
+    val initClock = MonotonicClockGuard.readAndUpdate(this)
+    val initialRemaining = if (isException) {
+      GuardPreferences.getActiveExceptionRemaining(this, pkg, initClock.cumulativeElapsedMs)
+    } else {
+      GuardPreferences.getActiveSessionRemaining(this)
+    }
+    if (initialRemaining > 0) {
+      overlay.showOrUpdate(initialRemaining)
+    }
+
     tickerJob = serviceScope.launch {
       while (isActive) {
+        delay(1000L)
         if (!isScreenUnlockedAndInteractive() || GuardPreferences.isVacationActiveNow(this@GuardAccessibilityService)) {
           stopTickerAndHide()
           break
@@ -199,7 +236,6 @@ class GuardAccessibilityService : AccessibilityService() {
             break
           }
         }
-        delay(1000L)
       }
     }
   }
@@ -235,6 +271,15 @@ class GuardAccessibilityService : AccessibilityService() {
       if (!matches.isNullOrEmpty()) return true
     }
     return false
+  }
+
+  private fun isInputMethodPackage(pkg: String): Boolean {
+    return try {
+      val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return false
+      imm.enabledInputMethodList.any { it.packageName == pkg }
+    } catch (_: Exception) {
+      false
+    }
   }
 
   private fun isScreenUnlockedAndInteractive(): Boolean {

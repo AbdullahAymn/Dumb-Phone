@@ -18,6 +18,16 @@ export default function GuardHubScreen() {
   const vacationActive = isVacationActiveNow(upcomingVacation, Date.now());
   const rows: Array<{ title: string; meta: string; route: string }> = [
     {
+      title: 'Usage & Social Media Details',
+      meta: 'used vs left',
+      route: '/hub/usage',
+    },
+    {
+      title: 'Customize Home Screen Favorites',
+      meta: `${config.favoritePackages.length} pinned`,
+      route: '/hub/favorites',
+    },
+    {
       title: 'Emergency Exceptions (72h)',
       meta: '15m single-app pass',
       route: '/hub/exceptions',

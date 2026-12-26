@@ -5,9 +5,15 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import java.util.Calendar
 
+data class PackageUsage(
+  val packageName: String,
+  val label: String,
+  val usedSeconds: Int
+)
+
 /**
- * Reconstructs exact foreground screen time starting from the configured
- * daily reset boundary (default 04:00 AM local time).
+ * Reconstructs exact foreground screen time and per-app breakdown starting
+ * from the configured daily reset boundary (default 04:00 AM local time).
  */
 object UsageStatsHelper {
   fun getEffectiveDayStartMs(resetHour: Int): Long {
@@ -23,21 +29,21 @@ object UsageStatsHelper {
   }
 
   @Suppress("InlinedApi")
-  fun getTodayScreenTimeMinutes(context: Context, resetHour: Int): Int {
-    if (!LauncherHelper.isUsageStatsGranted(context)) return 0
+  fun getTodayUsageBreakdown(context: Context, resetHour: Int): Pair<Int, List<PackageUsage>> {
+    if (!LauncherHelper.isUsageStatsGranted(context)) return Pair(0, emptyList())
     val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-      ?: return 0
+      ?: return Pair(0, emptyList())
 
     val startMs = getEffectiveDayStartMs(resetHour)
     val nowMs = System.currentTimeMillis()
     val events = try {
       usm.queryEvents(startMs, nowMs)
     } catch (_: Exception) {
-      return 0
+      return Pair(0, emptyList())
     }
 
     val activeStartByPkg = mutableMapOf<String, Long>()
-    var totalForegroundMs = 0L
+    val foregroundMsByPkg = mutableMapOf<String, Long>()
     val event = UsageEvents.Event()
 
     while (events.hasNextEvent()) {
@@ -53,18 +59,41 @@ object UsageStatsHelper {
         UsageEvents.Event.ACTIVITY_STOPPED -> {
           val started = activeStartByPkg.remove(pkg) ?: continue
           if (event.timeStamp > started) {
-            totalForegroundMs += (event.timeStamp - started)
+            foregroundMsByPkg[pkg] = (foregroundMsByPkg[pkg] ?: 0L) + (event.timeStamp - started)
           }
         }
       }
     }
 
-    for ((_, started) in activeStartByPkg) {
+    for ((pkg, started) in activeStartByPkg) {
       if (nowMs > started) {
-        totalForegroundMs += (nowMs - started)
+        foregroundMsByPkg[pkg] = (foregroundMsByPkg[pkg] ?: 0L) + (nowMs - started)
       }
     }
 
-    return (totalForegroundMs / 60_000L).toInt()
+    val pm = context.packageManager
+    var totalSeconds = 0
+    val items = mutableListOf<PackageUsage>()
+
+    for ((pkg, ms) in foregroundMsByPkg) {
+      val secs = (ms / 1000L).toInt()
+      if (secs < 1) continue
+      totalSeconds += secs
+      val label = try {
+        val info = pm.getApplicationInfo(pkg, 0)
+        pm.getApplicationLabel(info).toString()
+      } catch (_: Exception) {
+        pkg.substringAfterLast('.')
+      }
+      items.add(PackageUsage(packageName = pkg, label = label, usedSeconds = secs))
+    }
+
+    items.sortByDescending { it.usedSeconds }
+    return Pair(totalSeconds, items)
+  }
+
+  fun getTodayScreenTimeMinutes(context: Context, resetHour: Int): Int {
+    val (totalSeconds, _) = getTodayUsageBreakdown(context, resetHour)
+    return totalSeconds / 60
   }
 }

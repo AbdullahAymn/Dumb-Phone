@@ -7,7 +7,9 @@ import {
   truncateDigestText,
 } from '../engine/safetyAllowlist';
 import type {
+  AppUsageEntry,
   DigestNotification,
+  DockIconsInfo,
   InstalledApp,
   PermissionStatus,
 } from '../engine/types';
@@ -97,6 +99,29 @@ export const DumbPhoneService = {
       return DumbPhoneNative!.openDialer();
     }
     return true;
+  },
+
+  async openCamera(): Promise<boolean> {
+    if (hasNative()) {
+      return DumbPhoneNative!.openCamera();
+    }
+    return true;
+  },
+
+  async getDockIcons(): Promise<DockIconsInfo> {
+    if (hasNative()) {
+      try {
+        return await DumbPhoneNative!.getDockIcons();
+      } catch {
+        // fall through to crisp geometric vector fallbacks
+      }
+    }
+    return {
+      phoneIconUri: null,
+      cameraIconUri: null,
+      phoneLabel: 'Phone',
+      cameraLabel: 'Camera',
+    };
   },
 
   async openSystemSettings(): Promise<boolean> {
@@ -189,6 +214,29 @@ export const DumbPhoneService = {
       }
     }
     return 82; // 1h 22m preview baseline outside Android native build
+  },
+
+  async getTodayUsageBreakdown(
+    dayResetHour: number
+  ): Promise<{ totalSeconds: number; apps: AppUsageEntry[] }> {
+    if (hasNative()) {
+      try {
+        return await DumbPhoneNative!.getTodayUsageBreakdown(dayResetHour);
+      } catch {
+        return { totalSeconds: 0, apps: [] };
+      }
+    }
+    const apps: AppUsageEntry[] = [
+      { packageName: 'com.whatsapp', label: 'WhatsApp', usedSeconds: 1860 },
+      { packageName: 'com.google.android.youtube', label: 'YouTube', usedSeconds: 1440 },
+      { packageName: 'com.instagram.android', label: 'Instagram', usedSeconds: 600 },
+      { packageName: 'com.twitter.android', label: 'X', usedSeconds: 240 },
+      { packageName: 'com.android.chrome', label: 'Chrome', usedSeconds: 780 },
+    ];
+    return {
+      totalSeconds: apps.reduce((acc, a) => acc + a.usedSeconds, 0),
+      apps,
+    };
   },
 
   async getBatteryLevel(): Promise<number> {

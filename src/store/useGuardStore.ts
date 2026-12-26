@@ -23,8 +23,10 @@ import {
   triggerHardClose,
   activateEmergencyException,
   verifyStateIntegrityTag,
+  type AppUsageEntry,
   type ClockAnchor,
   type DigestNotification,
+  type DockIconsInfo,
   type ExceptionRecord,
   type GuardPersistedSnapshot,
   type GuardRulesConfig,
@@ -52,6 +54,8 @@ export interface GuardStoreState {
   installedApps: InstalledApp[];
   permissions: PermissionStatus;
   screenTimeMinutes: number;
+  appUsageToday: AppUsageEntry[];
+  dockIcons: DockIconsInfo;
   batteryLevel: number;
   digest: DigestNotification[];
   onboardingDone: boolean;
@@ -85,6 +89,9 @@ export interface GuardStoreState {
   ): Promise<{ appliedImmediately: boolean; direction: 'TIGHTEN' | 'RELAX' | 'NEUTRAL' }>;
   cancelRelaxation(key: string): Promise<void>;
   toggleFavorite(packageName: string): Promise<{ ok: boolean; error?: string }>;
+  removeFavorite(packageName: string): Promise<void>;
+  moveFavorite(packageName: string, direction: 'up' | 'down'): Promise<void>;
+  clearFavorites(): Promise<void>;
   toggleHidden(packageName: string): Promise<{ ok: boolean; error?: string }>;
   renameApp(packageName: string, newLabel: string): Promise<void>;
   addGuardedApp(packageName: string): Promise<{ ok: boolean; error?: string }>;
@@ -159,6 +166,17 @@ function initialSnapshot(): GuardPersistedSnapshot {
   };
 }
 
+function pruneFavorites(
+  favorites: readonly string[],
+  apps: readonly InstalledApp[],
+  guarded: readonly string[]
+): string[] {
+  if (apps.length === 0) return [...favorites];
+  const installedSet = new Set(apps.map((a) => a.packageName));
+  const guardedSet = new Set(guarded);
+  return favorites.filter((pkg) => installedSet.has(pkg) && !guardedSet.has(pkg));
+}
+
 async function persist(state: GuardStoreState): Promise<void> {
   const snapshot = buildSnapshot(state);
   await DumbPhoneService.saveSnapshotJson(JSON.stringify(snapshot));
@@ -187,18 +205,26 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     batteryOptimizationIgnored: false,
   },
   screenTimeMinutes: 0,
+  appUsageToday: [],
+  dockIcons: {
+    phoneIconUri: null,
+    cameraIconUri: null,
+    phoneLabel: 'Phone',
+    cameraLabel: 'Camera',
+  },
   batteryLevel: 100,
   digest: [],
   onboardingDone: false,
   setupPromptDismissedSession: false,
 
   async hydrate() {
-    const [raw, apps, perms, digest, clock] = await Promise.all([
+    const [raw, apps, perms, digest, clock, dockIcons] = await Promise.all([
       DumbPhoneService.loadSnapshotJson(),
       DumbPhoneService.getInstalledApps(),
       DumbPhoneService.getPermissionStatus(),
       DumbPhoneService.getDigestNotifications(),
       DumbPhoneService.getMonotonicClock(),
+      DumbPhoneService.getDockIcons(),
     ]);
 
     const nowWall = clock.wallTimeMs;
@@ -225,9 +251,18 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
           parsed.pendingRelaxations ?? [],
           effectiveMono
         );
+        const prunedFavorites = pruneFavorites(
+          promoted.config.favoritePackages,
+          apps,
+          promoted.config.guardedPackages
+        );
+        const cleanedConfig: GuardRulesConfig = {
+          ...promoted.config,
+          favoritePackages: prunedFavorites,
+        };
         const nextRuntime = ensureCurrentDay(
-          parsed.runtime ?? createInitialRuntimeState(promoted.config, nowWall),
-          promoted.config,
+          parsed.runtime ?? createInitialRuntimeState(cleanedConfig, nowWall),
+          cleanedConfig,
           nowWall,
           effectiveMono
         );
@@ -243,14 +278,15 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
           upcomingVacation = null;
         }
 
-        const screenTimeMinutes = await DumbPhoneService.getTodayScreenTimeMinutes(
-          promoted.config.dayResetHour
+        const usage = await DumbPhoneService.getTodayUsageBreakdown(
+          cleanedConfig.dayResetHour
         );
+        const screenTimeMinutes = Math.floor(usage.totalSeconds / 60);
         const batteryLevel = await DumbPhoneService.getBatteryLevel();
 
         set({
           hydrated: true,
-          config: promoted.config,
+          config: cleanedConfig,
           runtime: nextRuntime,
           exceptions: parsed.exceptions ?? {},
           upcomingVacation,
@@ -264,6 +300,8 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
           installedApps: apps,
           permissions: perms,
           screenTimeMinutes,
+          appUsageToday: usage.apps,
+          dockIcons,
           batteryLevel,
           digest,
         });
@@ -275,9 +313,10 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     }
 
     const fresh = initialSnapshot();
-    const screenTimeMinutes = await DumbPhoneService.getTodayScreenTimeMinutes(
+    const usage = await DumbPhoneService.getTodayUsageBreakdown(
       fresh.config.dayResetHour
     );
+    const screenTimeMinutes = Math.floor(usage.totalSeconds / 60);
     const batteryLevel = await DumbPhoneService.getBatteryLevel();
     set({
       hydrated: true,
@@ -293,6 +332,8 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
       installedApps: apps,
       permissions: perms,
       screenTimeMinutes,
+      appUsageToday: usage.apps,
+      dockIcons,
       batteryLevel,
       digest,
     });
@@ -300,23 +341,33 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
   },
 
   async refreshDeviceState() {
-    const [apps, perms, digest, screenTimeMinutes, batteryLevel, clock] = await Promise.all([
+    const [apps, perms, digest, usage, batteryLevel, clock, dockIcons] = await Promise.all([
       DumbPhoneService.getInstalledApps(),
       DumbPhoneService.getPermissionStatus(),
       DumbPhoneService.getDigestNotifications(),
-      DumbPhoneService.getTodayScreenTimeMinutes(get().config.dayResetHour),
+      DumbPhoneService.getTodayUsageBreakdown(get().config.dayResetHour),
       DumbPhoneService.getBatteryLevel(),
       DumbPhoneService.getMonotonicClock(),
+      DumbPhoneService.getDockIcons(),
     ]);
+    const current = get().config;
+    const prunedFavorites = pruneFavorites(current.favoritePackages, apps, current.guardedPackages);
+    const favsChanged = prunedFavorites.length !== current.favoritePackages.length;
     set({
+      config: favsChanged ? { ...current, favoritePackages: prunedFavorites } : current,
       installedApps: apps,
       permissions: perms,
       digest,
-      screenTimeMinutes,
+      screenTimeMinutes: Math.floor(usage.totalSeconds / 60),
+      appUsageToday: usage.apps,
+      dockIcons,
       batteryLevel,
       clockOffsetMs: clock.cumulativeElapsedMs - Date.now(),
       clockTamperSuspected: get().clockTamperSuspected || clock.tamperSuspected,
     });
+    if (favsChanged) {
+      await persist(get());
+    }
   },
 
   completeOnboarding() {
@@ -399,6 +450,35 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     });
     await persist(get());
     return { ok: true };
+  },
+
+  async removeFavorite(packageName) {
+    set((s) => ({
+      config: {
+        ...s.config,
+        favoritePackages: s.config.favoritePackages.filter((p) => p !== packageName),
+      },
+    }));
+    await persist(get());
+  },
+
+  async moveFavorite(packageName, direction) {
+    const favs = [...get().config.favoritePackages];
+    const idx = favs.indexOf(packageName);
+    if (idx === -1) return;
+    const target = direction === 'up' ? idx - 1 : idx + 1;
+    if (target < 0 || target >= favs.length) return;
+    const a = favs[idx]!;
+    const b = favs[target]!;
+    favs[idx] = b;
+    favs[target] = a;
+    set((s) => ({ config: { ...s.config, favoritePackages: favs } }));
+    await persist(get());
+  },
+
+  async clearFavorites() {
+    set((s) => ({ config: { ...s.config, favoritePackages: [] } }));
+    await persist(get());
   },
 
   async toggleHidden(packageName) {

@@ -8,14 +8,21 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.Process
 import android.os.UserManager
+import android.provider.MediaStore
 import android.provider.Settings
 import android.text.TextUtils
+import android.util.Base64
+import java.io.ByteArrayOutputStream
 
 data class AppEntry(
   val packageName: String,
@@ -66,15 +73,129 @@ object LauncherHelper {
   }
 
   fun launchApp(context: Context, packageName: String): Boolean {
-    return try {
+    // 1. Standard launch intent
+    try {
       val pm = context.packageManager
-      val intent = pm.getLaunchIntentForPackage(packageName) ?: return false
-      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-      context.startActivity(intent)
-      true
+      val intent = pm.getLaunchIntentForPackage(packageName)
+      if (intent != null) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        context.startActivity(intent)
+        return true
+      }
+    } catch (_: Exception) {
+      // Fall through to LauncherApps multi-profile launch
+    }
+
+    // 2. Fallback via LauncherApps across personal & work profiles (handles OEM Notes/System apps)
+    return try {
+      val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        ?: return false
+      val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
+        ?: return false
+      for (handle in userManager.userProfiles) {
+        val activities = try {
+          launcherApps.getActivityList(packageName, handle)
+        } catch (_: Exception) {
+          emptyList()
+        }
+        val first = activities.firstOrNull()
+        if (first != null) {
+          launcherApps.startMainActivity(first.componentName, handle, null, null)
+          return true
+        }
+      }
+      false
     } catch (_: Exception) {
       false
     }
+  }
+
+  private fun resolveDefaultDialerPackage(context: Context): String? {
+    return try {
+      val intent = Intent(Intent.ACTION_DIAL)
+      val info = context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+      val pkg = info?.activityInfo?.packageName
+      if (!pkg.isNullOrBlank() && pkg != "android") pkg else null
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun resolveDefaultCameraPackage(context: Context): String? {
+    val pm = context.packageManager
+    try {
+      val camIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+      val info = pm.resolveActivity(camIntent, PackageManager.MATCH_DEFAULT_ONLY)
+      val pkg = info?.activityInfo?.packageName
+      if (!pkg.isNullOrBlank() && pkg != "android") return pkg
+    } catch (_: Exception) {
+      // Fallback below
+    }
+    return try {
+      getInstalledApps(context).firstOrNull { app ->
+        val p = app.packageName.lowercase()
+        val l = app.label.lowercase()
+        (p.contains("camera") || l == "camera") && !p.contains("sticker") && !p.contains("filter")
+      }?.packageName
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  fun openCamera(context: Context): Boolean {
+    val camPkg = resolveDefaultCameraPackage(context)
+    if (camPkg != null && launchApp(context, camPkg)) {
+      return true
+    }
+    return safeStartActivity(context, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) ||
+      safeStartActivity(context, Intent(MediaStore.ACTION_IMAGE_CAPTURE))
+  }
+
+  private fun drawableToBase64Png(drawable: Drawable, sizePx: Int = 96): String? {
+    return try {
+      val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+      val canvas = Canvas(bmp)
+      drawable.setBounds(0, 0, sizePx, sizePx)
+      drawable.draw(canvas)
+      val out = ByteArrayOutputStream()
+      bmp.compress(Bitmap.CompressFormat.PNG, 90, out)
+      bmp.recycle()
+      "data:image/png;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  fun getDockIcons(context: Context): Map<String, Any?> {
+    val pm = context.packageManager
+    val phonePkg = resolveDefaultDialerPackage(context)
+    val cameraPkg = resolveDefaultCameraPackage(context)
+
+    fun loadIcon(pkg: String?): String? {
+      if (pkg.isNullOrBlank()) return null
+      return try {
+        drawableToBase64Png(pm.getApplicationIcon(pkg), 96)
+      } catch (_: Exception) {
+        null
+      }
+    }
+
+    fun loadLabel(pkg: String?, fallback: String): String {
+      if (pkg.isNullOrBlank()) return fallback
+      return try {
+        val info = pm.getApplicationInfo(pkg, 0)
+        pm.getApplicationLabel(info).toString()
+      } catch (_: Exception) {
+        fallback
+      }
+    }
+
+    return mapOf<String, Any?>(
+      "phoneIconUri" to loadIcon(phonePkg),
+      "cameraIconUri" to loadIcon(cameraPkg),
+      "phoneLabel" to loadLabel(phonePkg, "Phone"),
+      "cameraLabel" to loadLabel(cameraPkg, "Camera")
+    )
   }
 
   fun openDialer(context: Context): Boolean {

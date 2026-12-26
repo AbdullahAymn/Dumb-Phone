@@ -33,6 +33,14 @@ class DumbPhoneNativeModule : Module() {
       LauncherHelper.openDialer(ctx)
     }
 
+    AsyncFunction("openCamera") {
+      LauncherHelper.openCamera(ctx)
+    }
+
+    AsyncFunction("getDockIcons") {
+      LauncherHelper.getDockIcons(ctx)
+    }
+
     AsyncFunction("openSystemSettings") {
       LauncherHelper.openSystemSettings(ctx)
     }
@@ -82,6 +90,20 @@ class DumbPhoneNativeModule : Module() {
 
     AsyncFunction("getTodayScreenTimeMinutes") { dayResetHour: Int ->
       UsageStatsHelper.getTodayScreenTimeMinutes(ctx, dayResetHour)
+    }
+
+    AsyncFunction("getTodayUsageBreakdown") { dayResetHour: Int ->
+      val (totalSeconds, items) = UsageStatsHelper.getTodayUsageBreakdown(ctx, dayResetHour)
+      mapOf<String, Any?>(
+        "totalSeconds" to totalSeconds,
+        "apps" to items.map { item ->
+          mapOf<String, Any?>(
+            "packageName" to item.packageName,
+            "label" to item.label,
+            "usedSeconds" to item.usedSeconds
+          )
+        }
+      )
     }
 
     AsyncFunction("getBatteryLevel") {

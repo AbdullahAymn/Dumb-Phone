@@ -159,3 +159,16 @@ export interface ValidatedDeepLink {
   mode?: GateMode;
   reason?: LockReason;
 }
+
+export interface AppUsageEntry {
+  packageName: string;
+  label: string;
+  usedSeconds: number;
+}
+
+export interface DockIconsInfo {
+  phoneIconUri: string | null;
+  cameraIconUri: string | null;
+  phoneLabel: string;
+  cameraLabel: string;
+}

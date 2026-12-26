@@ -34,10 +34,30 @@ export interface NativeClockStatus {
   tamperSuspected: boolean;
 }
 
+export interface NativeAppUsageEntry {
+  packageName: string;
+  label: string;
+  usedSeconds: number;
+}
+
+export interface NativeUsageBreakdown {
+  totalSeconds: number;
+  apps: NativeAppUsageEntry[];
+}
+
+export interface NativeDockIcons {
+  phoneIconUri: string | null;
+  cameraIconUri: string | null;
+  phoneLabel: string;
+  cameraLabel: string;
+}
+
 export interface DumbPhoneNativeInterface {
   getInstalledApps(): Promise<NativeInstalledApp[]>;
   launchApp(packageName: string): Promise<boolean>;
   openDialer(): Promise<boolean>;
+  openCamera(): Promise<boolean>;
+  getDockIcons(): Promise<NativeDockIcons>;
   openSystemSettings(): Promise<boolean>;
   openDefaultHomeSettings(): Promise<boolean>;
   openHomeSettingsPage(): Promise<boolean>;
@@ -49,6 +69,7 @@ export interface DumbPhoneNativeInterface {
   requestIgnoreBatteryOptimizations(): Promise<boolean>;
   getPermissionStatus(): Promise<NativePermissionStatus>;
   getTodayScreenTimeMinutes(dayResetHour: number): Promise<number>;
+  getTodayUsageBreakdown(dayResetHour: number): Promise<NativeUsageBreakdown>;
   getBatteryLevel(): Promise<number>;
   getClockStatus(): Promise<NativeClockStatus>;
   syncSnapshotJson(snapshotJson: string): Promise<boolean>;
