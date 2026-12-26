@@ -4,6 +4,17 @@ An **Anti-Brain-Rot Minimalist Android Launcher & Digital Friction Engine** buil
 
 ---
 
+## Download APK (GitHub Releases)
+
+Download the latest signed Android APK directly from [**GitHub Releases**](https://github.com/AbdullahAymn/Dumb-Phone/releases) — no computer or build tools needed.
+
+1. Tap `dumb-phone-v*.apk` on your Android phone (Android 7.0+ / API 24+).
+2. Allow **Install unknown apps** if prompted by your browser or file manager.
+3. Open **Dumb-Phone** and complete **Setup & Disclosures** (Default Home Launcher, Usage Access, Accessibility Service, Floating Timer Overlay, and optional Notification Listener).
+4. *(Optional)* Verify integrity against the attached `.sha256` checksum file.
+
+---
+
 ## Core Philosophy
 
 `Dumb-Phone` replaces dopamine-driven home screens, icons, badges, and infinite feeds with a **pure `#000000` OLED text-only interface** (plus optional **E-Ink Paper `#F7F6F2`** mode) and an **autonomous Kotlin background enforcement engine**.
@@ -66,7 +77,7 @@ Built to satisfy **OWASP Mobile Top 10 (2024) / MASVS** while guaranteeing your 
 
 | Layer | Technology |
 | :--- | :--- |
-| **App Framework** | React Native `0.76.5` + **Expo SDK 52** (Custom Development Build / CNG) |
+| **App Framework** | React Native `0.76.9` + **Expo SDK 52** (Custom Development Build / CNG) |
 | **Language** | TypeScript (`strict: true`) + **Kotlin** (Android native enforcement) |
 | **Navigation** | Expo Router (`app/`, 12 screens, validated `dumbphone://` deep links) |
 | **Lists & Rendering** | Fixed-height `FlatList` (`getItemLayout`, `48dp`), Hermes JS bytecode |
@@ -108,6 +119,8 @@ Dumb-Phone/
 ├── scripts/security-check.mjs    # Automated secrets, OWASP & phone-safety audit
 ├── tests/                        # 8 Vitest unit/integration suites (26 tests)
 ├── docs/                         # PRD, rules, architecture, roadmap, design & security
+├── .github/workflows/            # GitHub Actions APK build & GitHub Release CI/CD
+├── Dockerfile / docker-compose.yml / .dockerignore
 ├── .env.example                  # Non-secret public build toggle template
 ├── .gitignore                    # Blocks secrets, keystores, and CNG artifacts
 ├── app.json / eas.json / package.json / tsconfig.json / vitest.config.ts
@@ -139,7 +152,7 @@ No root access, no Device Admin / MDM lock-in, and no `WRITE_SECURE_SETTINGS` ar
 # 1. Install dependencies
 npm install
 
-# 2. Run full verification gate: TypeScript + Vitest (26/26) + OWASP audit (26/26)
+# 2. Run full verification gate: TypeScript + Vitest (26/26) + OWASP audit (28/28)
 npm run verify
 
 # Or run checks individually
@@ -155,7 +168,37 @@ npx expo run:android
 eas build --platform android --profile development
 ```
 
-> **Verification Status:** `tsc --noEmit` (`0` errors), `vitest run` (`8/8` suites, `26/26` tests), `scripts/security-check.mjs` (`26/26` checks, `0` secrets), `npx expo prebuild --platform android --no-install` (manifest & XML verified), and `npx expo export --platform android` (`942` modules, `2.66 MB` Hermes `.hbc` bundle) all pass.
+---
+
+## Docker & GitHub Actions APK Build
+
+### Build with Docker (Any Host with Docker Desktop / BuildKit)
+
+```bash
+# Run TypeScript + Vitest + OWASP/Phone-Safety audit inside container
+docker compose run --rm verify
+
+# Build and export release APK + SHA-256 directly to ./dist
+DOCKER_BUILDKIT=1 docker build --target artifact --output type=local,dest=./dist .
+
+# Or build with persistent Gradle cache via Compose
+docker compose run --rm apk-builder
+```
+
+### Automated GitHub Actions Build & GitHub Release
+
+The workflow [`.github/workflows/build-and-release-apk.yml`](./.github/workflows/build-and-release-apk.yml) automatically runs `npm run verify`, `npx expo prebuild --platform android --no-install`, and `./gradlew assembleRelease` on `ubuntu-latest`:
+
+- **Push to `master` / `main` or PR:** runs full verification and uploads `dumb-phone-apk` as a downloadable workflow artifact (retained 30 days).
+- **Push a version tag (`v*`):** builds the APK, computes SHA-256, and publishes a downloadable [**GitHub Release**](https://github.com/AbdullahAymn/Dumb-Phone/releases).
+  ```bash
+  git tag -a v0.2.0 -m "Dumb-Phone v0.2.0"
+  git push origin v0.2.0
+  ```
+- **Manual run (`workflow_dispatch`):** trigger from the **Actions** tab with `create_release` and `release_tag` inputs.
+- **Optional Production Signing (GitHub Secrets — OWASP M1):** set `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` in repository secrets to re-sign release APKs with your own release keystore (temporary keystore files are wiped in an `if: always()` cleanup step).
+
+> **Verification Status:** `tsc --noEmit` (`0` errors), `vitest run` (`8/8` suites, `26/26` tests), `scripts/security-check.mjs` (`28/28` checks, `0` secrets), `npx expo prebuild --platform android --no-install` (manifest & XML verified), and `npx expo export --platform android` (Hermes `.hbc` bundle) all pass.
 
 ---
 

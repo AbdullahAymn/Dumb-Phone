@@ -15,7 +15,7 @@ class DumbPhoneNativeModule : Module() {
 
     AsyncFunction("getInstalledApps") {
       LauncherHelper.getInstalledApps(ctx).map { app ->
-        mapOf(
+        mapOf<String, Any?>(
           "packageName" to app.packageName,
           "label" to app.label,
           "componentName" to app.componentName,
@@ -62,7 +62,7 @@ class DumbPhoneNativeModule : Module() {
     }
 
     AsyncFunction("getPermissionStatus") {
-      mapOf(
+      mapOf<String, Any?>(
         "isDefaultHome" to LauncherHelper.isDefaultHome(ctx),
         "usageStatsGranted" to LauncherHelper.isUsageStatsGranted(ctx),
         "accessibilityEnabled" to LauncherHelper.isAccessibilityServiceEnabled(ctx),
@@ -82,7 +82,7 @@ class DumbPhoneNativeModule : Module() {
 
     AsyncFunction("getClockStatus") {
       val s = MonotonicClockGuard.readAndUpdate(ctx)
-      mapOf(
+      mapOf<String, Any?>(
         "wallTimeMs" to s.wallTimeMs,
         "elapsedRealtimeMs" to s.elapsedRealtimeMs,
         "bootCount" to s.bootCount,
@@ -101,11 +101,11 @@ class DumbPhoneNativeModule : Module() {
 
     AsyncFunction("getDigestNotifications") {
       val arr = JSONArray(GuardPreferences.loadDigestJson(ctx))
-      val list = mutableListOf<Map<String, Any>>()
+      val list = mutableListOf<Map<String, Any?>>()
       for (i in 0 until arr.length()) {
         val obj = arr.optJSONObject(i) ?: continue
         list.add(
-          mapOf(
+          mapOf<String, Any?>(
             "id" to obj.optString("id"),
             "packageName" to obj.optString("packageName"),
             "appLabel" to obj.optString("appLabel"),

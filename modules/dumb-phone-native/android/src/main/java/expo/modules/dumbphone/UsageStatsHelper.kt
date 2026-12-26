@@ -22,6 +22,7 @@ object UsageStatsHelper {
     return cal.timeInMillis
   }
 
+  @Suppress("InlinedApi")
   fun getTodayScreenTimeMinutes(context: Context, resetHour: Int): Int {
     if (!LauncherHelper.isUsageStatsGranted(context)) return 0
     val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager

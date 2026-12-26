@@ -31,8 +31,12 @@ for (const pattern of [
 }
 check(!fs.existsSync(path.join(ROOT, '.env')), 'No live .env file committed/present in repo root');
 
+const dockerignore = readText('.dockerignore');
+check(dockerignore.includes('.env'), '.dockerignore protects .env');
+check(dockerignore.includes('*.keystore'), '.dockerignore protects *.keystore');
+
 // 2. Scan source files for secret patterns & cleartext http:// URLs
-const SCAN_DIRS = ['app', 'src', 'modules', 'plugins', 'scripts'];
+const SCAN_DIRS = ['app', 'src', 'modules', 'plugins', 'scripts', '.github'];
 const SECRET_PATTERNS = [
   { name: 'AWS Access Key', regex: /AKIA[0-9A-Z]{16}/ },
   { name: 'Private Key Block', regex: /-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/ },
@@ -48,7 +52,7 @@ function walk(dir) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       walk(full);
-    } else if (/\.(ts|tsx|js|mjs|kt|xml|json)$/.test(entry.name)) {
+    } else if (/\.(ts|tsx|js|mjs|kt|xml|json|yml|yaml)$/.test(entry.name)) {
       sourceFiles.push(full);
     }
   }
