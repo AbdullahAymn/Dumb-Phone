@@ -7,10 +7,10 @@
 ## Implementation Phases
 
 ### Separated Engineering Build Phases (Git Commits)
-- **Phase A — Bootstrap, Config Plugin & Core Engine:** `.gitignore`, `.env.example`, Expo SDK 52 config, `plugins/withDumbPhoneAndroid.js`, and deterministic TypeScript rules/safety engine (`src/engine/`).
-- **Phase B — Local Kotlin Expo Module & Synced Store:** `modules/dumb-phone-native` (`SafetyAllowlist`, `MonotonicClockGuard`, `GuardPreferences`, `LauncherHelper`, `UsageStatsHelper`, `FloatingTimerOverlay`, `GuardAccessibilityService`, `NotificationShieldService`, `BootReceiver`, `DumbPhoneNativeModule`) + cross-platform `DumbPhoneService` & `useGuardStore`.
-- **Phase C — Zero-Dopamine OLED UI & Screens:** `SafeLauncherErrorBoundary`, OLED/E-Ink tokens, Home Screen, Instant Text Drawer, Mindful Gate, Hard Lock / `+3m`, Guard Hub (72h Exceptions, 48h+ / max 7d Vacation, Silent Digest, Apps Manager, 24h Commitment Settings), and Prominent-Disclosure Onboarding.
-- **Phase D — Full Test Suite, OWASP Audit & Prebuild Verification:** `vitest` unit/integration suite, `scripts/security-check.mjs`, `tsc --noEmit`, `expo prebuild --platform android --no-install` manifest verification, and `expo export --platform android` bundle check.
+- **Phase A — Bootstrap, Config Plugin & Core Engine *(Complete)*:** `.gitignore`, `.env.example`, Expo SDK 52 config, `plugins/withDumbPhoneAndroid.js`, and deterministic TypeScript rules/safety engine (`src/engine/`).
+- **Phase B — Local Kotlin Expo Module & Synced Store *(Complete)*:** `modules/dumb-phone-native` (`SafetyAllowlist`, `MonotonicClockGuard`, `GuardPreferences`, `LauncherHelper`, `UsageStatsHelper`, `FloatingTimerOverlay`, `GuardAccessibilityService`, `NotificationShieldService`, `BootReceiver`, `DumbPhoneNativeModule`) + cross-platform `DumbPhoneService` & `useGuardStore`.
+- **Phase C — Zero-Dopamine OLED UI & Screens *(Complete)*:** `SafeLauncherErrorBoundary`, OLED/E-Ink tokens, Home Screen, Instant Text Drawer, Mindful Gate, Hard Lock / `+3m`, Guard Hub (72h Exceptions, 48h+ / max 7d Vacation, Silent Digest, Apps Manager, 24h Commitment Settings), and Prominent-Disclosure Onboarding.
+- **Phase D — Full Test Suite, OWASP Audit & Prebuild Verification *(Complete)*:** `vitest` unit/integration suite (`8/8` files, `25/25` tests — including Arabic & English OTP preservation fix), `scripts/security-check.mjs` (`23/23` checks), `tsc --noEmit` (`0` errors), `expo prebuild --platform android --no-install` manifest verification, and `expo export --platform android` (`2.66 MB` Hermes `.hbc`, `942` modules).
 
 ### Phase 0: Repository Setup, Architecture & Product Specs *(Completed)*
 - Switched project root to `A:\PROJs\Dumb-Phone`.

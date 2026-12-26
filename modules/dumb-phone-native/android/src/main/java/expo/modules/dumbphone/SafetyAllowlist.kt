@@ -35,7 +35,7 @@ object SafetyAllowlist {
   )
 
   private val OTP_KEYWORD_PATTERN: Pattern = Pattern.compile(
-    "\\b(otp|verification|verify|passcode|security code|one[- ]time|2fa|two[- ]factor|login code|auth code|code is|كود|تحقق|رمز)\\b",
+    "\\b(?:otp|verification|verify|passcode|security code|one[- ]time|2fa|two[- ]factor|login code|auth code|code is)\\b|(?:كود|تحقق|رمز)",
     Pattern.CASE_INSENSITIVE
   )
 

@@ -17,7 +17,8 @@
     },
     "plugins": [
       "expo-router",
-      "./plugins/withDumbPhoneAndroid.js"
+      "./plugins/withDumbPhoneAndroid.js",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": false

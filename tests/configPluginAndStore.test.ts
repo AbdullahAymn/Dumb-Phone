@@ -1,0 +1,75 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { useGuardStore } from '../src/store/useGuardStore';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const plugin = require('../plugins/withDumbPhoneAndroid.js');
+
+describe('Expo Config Plugin & Guard Store integration', () => {
+  it('hardens AndroidManifest with HOME intent, allowBackup=false, usesCleartextTraffic=false, and exported=false', () => {
+    const manifest: any = {
+      manifest: {
+        $: {},
+        'uses-permission': [],
+        application: [
+          {
+            $: {},
+            activity: [{ $: { 'android:name': '.MainActivity' }, 'intent-filter': [] }],
+          },
+        ],
+      },
+    };
+
+    const result = plugin.applyDumbPhoneManifest(manifest);
+    const app = result.manifest.application[0];
+    expect(app.$['android:allowBackup']).toBe('false');
+    expect(app.$['android:usesCleartextTraffic']).toBe('false');
+
+    const mainAct = app.activity[0];
+    expect(mainAct.$['android:launchMode']).toBe('singleTask');
+    const hasHome = mainAct['intent-filter'].some((f: any) =>
+      f.category?.some((c: any) => c.$['android:name'] === 'android.intent.category.HOME')
+    );
+    expect(hasHome).toBe(true);
+
+    for (const svc of app.service) {
+      expect(svc.$['android:exported']).toBe('false');
+    }
+    for (const rcv of app.receiver) {
+      expect(rcv.$['android:exported']).toBe('false');
+    }
+
+    const xml: string = plugin.buildAccessibilityServiceXml();
+    expect(xml).toContain('android:notificationTimeout="150"');
+    expect(xml).toContain('typeWindowStateChanged|typeWindowContentChanged');
+  });
+
+  beforeEach(async () => {
+    await useGuardStore.getState().wipeAllData();
+    await useGuardStore.getState().hydrate();
+  });
+
+  it('runs full store lifecycle: bans social favorite, queues 24h relaxation, books 7d vacation', async () => {
+    const store = useGuardStore.getState();
+    const favBlocked = await store.toggleFavorite('com.instagram.android');
+    expect(favBlocked.ok).toBe(false);
+
+    const protectSys = await store.addGuardedApp('com.android.dialer');
+    expect(protectSys.ok).toBe(false);
+
+    const relax = await store.updateRule('baseQuotaSeconds', 1800, 1_000_000);
+    expect(relax.appliedImmediately).toBe(false);
+    expect(useGuardStore.getState().pendingRelaxations).toHaveLength(1);
+
+    await useGuardStore.getState().cancelRelaxation('baseQuotaSeconds');
+    expect(useGuardStore.getState().pendingRelaxations).toHaveLength(0);
+
+    const now = Date.now();
+    const vac = await useGuardStore.getState().bookVacation(now + 49 * 3_600_000, 168, now, now);
+    expect(vac.ok).toBe(true);
+    expect(useGuardStore.getState().upcomingVacation?.durationHours).toBe(168);
+
+    const shortened = await useGuardStore.getState().shortenVacation(24);
+    expect(shortened.ok).toBe(true);
+    expect(useGuardStore.getState().upcomingVacation?.durationHours).toBe(144);
+  });
+});

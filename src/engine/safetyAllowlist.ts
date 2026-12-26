@@ -12,7 +12,7 @@ const ALLOWLIST_SET = new Set<string>(CRITICAL_SYSTEM_ALLOWLIST);
 const PRESERVED_CATEGORIES = new Set<string>(['call', 'alarm', 'sys', 'system', 'msg_urgent']);
 
 const OTP_KEYWORD_PATTERN =
-  /\b(otp|verification|verify|passcode|security code|one[- ]time|2fa|two[- ]factor|login code|auth code|code is|كود|تحقق|رمز)\b/i;
+  /\b(?:otp|verification|verify|passcode|security code|one[- ]time|2fa|two[- ]factor|login code|auth code|code is)\b|(?:كود|تحقق|رمز)/i;
 
 const OTP_DIGIT_PATTERN = /\b\d{4,8}\b/;
 
