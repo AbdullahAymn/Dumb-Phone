@@ -1,6 +1,6 @@
-import { useRouter } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppState, BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import { HairlineProgressBar } from '../src/components/HairlineProgressBar';
 import { MonospaceTimer } from '../src/components/MonospaceTimer';
 import { ScreenContainer } from '../src/components/ScreenContainer';
@@ -38,6 +38,13 @@ export default function HomeScreen() {
   const getDisplayLabel = useGuardStore((s) => s.getDisplayLabel);
 
   const tokens = getThemeTokens(config.theme);
+
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
+      return () => sub.remove();
+    }, [])
+  );
 
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 15_000);
@@ -180,17 +187,44 @@ export default function HomeScreen() {
         ) : null}
 
         {!permissions.accessibilityEnabled || !permissions.isDefaultHome ? (
-          <Pressable
-            onPress={() => router.push('/onboarding')}
+          <View
             style={[
-              styles.setupStrip,
-              { borderColor: tokens.border, backgroundColor: tokens.elevated },
+              styles.setupBox,
+              {
+                borderColor: !permissions.isDefaultHome ? tokens.textPrimary : tokens.amber,
+                backgroundColor: tokens.elevated,
+              },
             ]}
           >
-            <Text style={[styles.setupText, { color: tokens.textSecondary }]}>
-              Setup incomplete ({!permissions.isDefaultHome ? 'Default Home' : 'Accessibility'}) →
+            <Text style={[styles.setupText, { color: tokens.textPrimary }]}>
+              {!permissions.isDefaultHome
+                ? 'Dumb-Phone is not your Default Launcher yet.'
+                : 'Accessibility guard is disabled.'}
             </Text>
-          </Pressable>
+            <View style={styles.setupActions}>
+              {!permissions.isDefaultHome ? (
+                <Pressable
+                  onPress={async () => {
+                    await DumbPhoneService.openDefaultHomeSettings();
+                    await refreshDeviceState();
+                  }}
+                  style={[styles.setupBtn, { backgroundColor: tokens.ctaBg, borderColor: tokens.ctaBg }]}
+                >
+                  <Text style={[styles.setupBtnText, { color: tokens.ctaFg }]}>
+                    Set Default Home
+                  </Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={() => router.push('/onboarding')}
+                style={[styles.setupBtn, { borderColor: tokens.border }]}
+              >
+                <Text style={[styles.setupBtnText, { color: tokens.textSecondary }]}>
+                  Open Required Settings →
+                </Text>
+              </Pressable>
+            </View>
+          </View>
         ) : null}
       </View>
 
@@ -234,8 +268,11 @@ const styles = StyleSheet.create({
   captionMono: { fontFamily: MONO_FONT, fontSize: 11, marginTop: 7 },
   alertBox: { marginTop: 12, paddingVertical: 10, paddingHorizontal: 12, borderWidth: 1 },
   alertText: { fontSize: 12, lineHeight: 17 },
-  setupStrip: { marginTop: 10, paddingVertical: 9, paddingHorizontal: 12, borderWidth: 1 },
-  setupText: { fontFamily: MONO_FONT, fontSize: 11 },
+  setupBox: { marginTop: 12, padding: 11, borderWidth: 1, gap: 8 },
+  setupText: { fontSize: 12, fontWeight: '500' },
+  setupActions: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  setupBtn: { borderWidth: 1, paddingVertical: 8, paddingHorizontal: 11 },
+  setupBtnText: { fontFamily: MONO_FONT, fontSize: 10.5 },
   favorites: { flex: 1, justifyContent: 'flex-end', paddingBottom: 16 },
   favRow: { minHeight: 52, justifyContent: 'center' },
   favLabel: { fontSize: 22, fontWeight: '400', letterSpacing: -0.2 },

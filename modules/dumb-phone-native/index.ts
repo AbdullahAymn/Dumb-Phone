@@ -40,6 +40,8 @@ export interface DumbPhoneNativeInterface {
   openDialer(): Promise<boolean>;
   openSystemSettings(): Promise<boolean>;
   openDefaultHomeSettings(): Promise<boolean>;
+  openHomeSettingsPage(): Promise<boolean>;
+  openAppDetailsSettings(): Promise<boolean>;
   openAccessibilitySettings(): Promise<boolean>;
   openUsageAccessSettings(): Promise<boolean>;
   openOverlaySettings(): Promise<boolean>;

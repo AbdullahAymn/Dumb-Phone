@@ -2,16 +2,25 @@
   "expo": {
     "name": "Dumb-Phone",
     "slug": "dumb-phone",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#000000"
+    },
     "scheme": "dumbphone",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#000000",
     "newArchEnabled": false,
     "android": {
       "package": "com.abdullahaymn.dumbphone",
+      "versionCode": 2,
       "backgroundColor": "#000000",
       "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "monochromeImage": "./assets/monochrome-icon.png",
         "backgroundColor": "#000000"
       }
     },

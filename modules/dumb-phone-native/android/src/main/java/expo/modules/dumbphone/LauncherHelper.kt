@@ -1,5 +1,6 @@
 package expo.modules.dumbphone
 
+import android.app.Activity
 import android.app.AppOpsManager
 import android.app.role.RoleManager
 import android.content.ComponentName
@@ -29,6 +30,8 @@ data class AppEntry(
  * Transfers ZERO icon bitmaps across the JS bridge to guarantee instant Home/Drawer paint.
  */
 object LauncherHelper {
+  const val REQUEST_CODE_ROLE_HOME = 4101
+
   fun getInstalledApps(context: Context): List<AppEntry> {
     val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
       ?: return emptyList()
@@ -82,15 +85,45 @@ object LauncherHelper {
     return safeStartActivity(context, Intent(Settings.ACTION_SETTINGS))
   }
 
-  fun openDefaultHomeSettings(context: Context): Boolean {
+  fun requestDefaultHomeRole(activity: Activity?, context: Context): Boolean {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       val roleManager = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
-      if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
-        val intent = roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME)
-        if (safeStartActivity(context, intent)) return true
+      if (roleManager != null) {
+        if (roleManager.isRoleHeld(RoleManager.ROLE_HOME)) {
+          return true
+        }
+        if (activity != null && roleManager.isRoleAvailable(RoleManager.ROLE_HOME)) {
+          return try {
+            // IMPORTANT: Do NOT add FLAG_ACTIVITY_NEW_TASK — RequestRoleActivity requires
+            // a valid calling Activity via startActivityForResult or it silently cancels.
+            val intent = roleManager.createRequestRoleIntent(RoleManager.ROLE_HOME)
+            activity.startActivityForResult(intent, REQUEST_CODE_ROLE_HOME)
+            true
+          } catch (_: Exception) {
+            openHomeSettingsPage(context)
+          }
+        }
       }
     }
-    return safeStartActivity(context, Intent(Settings.ACTION_HOME_SETTINGS))
+    return openHomeSettingsPage(context)
+  }
+
+  fun openHomeSettingsPage(context: Context): Boolean {
+    return safeStartActivity(context, Intent(Settings.ACTION_HOME_SETTINGS)) ||
+      safeStartActivity(context, Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) ||
+      openAppDetailsSettings(context)
+  }
+
+  fun openAppDetailsSettings(context: Context): Boolean {
+    val intent = Intent(
+      Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+      Uri.parse("package:${context.packageName}")
+    )
+    return safeStartActivity(context, intent)
+  }
+
+  fun openDefaultHomeSettings(context: Context): Boolean {
+    return openHomeSettingsPage(context)
   }
 
   fun openAccessibilitySettings(context: Context): Boolean {

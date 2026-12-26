@@ -38,7 +38,15 @@ class DumbPhoneNativeModule : Module() {
     }
 
     AsyncFunction("openDefaultHomeSettings") {
-      LauncherHelper.openDefaultHomeSettings(ctx)
+      LauncherHelper.requestDefaultHomeRole(appContext.currentActivity, ctx)
+    }
+
+    AsyncFunction("openHomeSettingsPage") {
+      LauncherHelper.openHomeSettingsPage(ctx)
+    }
+
+    AsyncFunction("openAppDetailsSettings") {
+      LauncherHelper.openAppDetailsSettings(ctx)
     }
 
     AsyncFunction("openAccessibilitySettings") {

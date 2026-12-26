@@ -55,10 +55,12 @@ export interface GuardStoreState {
   batteryLevel: number;
   digest: DigestNotification[];
   onboardingDone: boolean;
+  setupPromptDismissedSession: boolean;
 
   hydrate(): Promise<void>;
   refreshDeviceState(): Promise<void>;
   completeOnboarding(): void;
+  dismissSetupPromptForSession(): void;
   setTheme(theme: ThemeMode): Promise<void>;
   setAutoLaunch(enabled: boolean): Promise<void>;
   setPauseOnDailyLimit(enabled: boolean): Promise<void>;
@@ -188,6 +190,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
   batteryLevel: 100,
   digest: [],
   onboardingDone: false,
+  setupPromptDismissedSession: false,
 
   async hydrate() {
     const [raw, apps, perms, digest, clock] = await Promise.all([
@@ -318,6 +321,10 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
 
   completeOnboarding() {
     set({ onboardingDone: true });
+  },
+
+  dismissSetupPromptForSession() {
+    set({ setupPromptDismissedSession: true });
   },
 
   async setTheme(theme) {

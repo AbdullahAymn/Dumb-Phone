@@ -113,6 +113,20 @@ export const DumbPhoneService = {
     return true;
   },
 
+  async openHomeSettingsPage(): Promise<boolean> {
+    if (hasNative()) {
+      return DumbPhoneNative!.openHomeSettingsPage();
+    }
+    return true;
+  },
+
+  async openAppDetailsSettings(): Promise<boolean> {
+    if (hasNative()) {
+      return DumbPhoneNative!.openAppDetailsSettings();
+    }
+    return true;
+  },
+
   async openAccessibilitySettings(): Promise<boolean> {
     if (hasNative()) {
       return DumbPhoneNative!.openAccessibilitySettings();
