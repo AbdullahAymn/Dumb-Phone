@@ -1,0 +1,596 @@
+import { create } from 'zustand';
+import {
+  DEFAULT_CONFIG,
+  MAX_FAVORITES,
+  applyOrQueueRuleChange,
+  assertCanGuardOrHide,
+  cancelPendingRelaxation,
+  cancelVacationBreak,
+  completeGateAndStartSession,
+  computeStateIntegrityTag,
+  createClockAnchor,
+  createInitialRuntimeState,
+  ensureCurrentDay,
+  isCriticalSystemPackage,
+  isExceptionActiveForPackage,
+  isVacationActiveNow,
+  mutateVacationBreak,
+  pauseActiveSession,
+  promoteMatureRelaxations,
+  readMonotonicClock,
+  scheduleVacationBreak,
+  tickActiveSession,
+  triggerHardClose,
+  activateEmergencyException,
+  verifyStateIntegrityTag,
+  type ClockAnchor,
+  type DigestNotification,
+  type ExceptionRecord,
+  type GuardPersistedSnapshot,
+  type GuardRulesConfig,
+  type InstalledApp,
+  type IntentReason,
+  type PendingRelaxation,
+  type PermissionStatus,
+  type QuotaRuntimeState,
+  type ThemeMode,
+  type VacationBreak,
+} from '../engine';
+import { DumbPhoneService } from '../native/DumbPhoneService';
+
+export interface GuardStoreState {
+  hydrated: boolean;
+  config: GuardRulesConfig;
+  runtime: QuotaRuntimeState;
+  exceptions: Record<string, ExceptionRecord>;
+  upcomingVacation: VacationBreak | null;
+  lastCompletedVacationEndWallMs: number | null;
+  pendingRelaxations: PendingRelaxation[];
+  clockAnchor: ClockAnchor;
+  clockTamperSuspected: boolean;
+  installedApps: InstalledApp[];
+  permissions: PermissionStatus;
+  screenTimeMinutes: number;
+  batteryLevel: number;
+  digest: DigestNotification[];
+  onboardingDone: boolean;
+
+  hydrate(): Promise<void>;
+  refreshDeviceState(): Promise<void>;
+  completeOnboarding(): void;
+  setTheme(theme: ThemeMode): Promise<void>;
+  setAutoLaunch(enabled: boolean): Promise<void>;
+  setPauseOnDailyLimit(enabled: boolean): Promise<void>;
+  updateRule<
+    K extends
+      | 'baseQuotaSeconds'
+      | 'cooldownSeconds'
+      | 'maxOvertimeBursts'
+      | 'overtimeUncapped'
+      | 'exceptionLockoutSeconds'
+      | 'minVacationLeadHours'
+      | 'maxVacationHours'
+      | 'vacationGapDays'
+      | 'dailyScreenWarningMinutes'
+      | 'shortsBlockerEnabled'
+      | 'notificationShieldEnabled'
+      | 'guardedPackages'
+  >(
+    key: K,
+    newValue: GuardRulesConfig[K],
+    nowMonoMs?: number
+  ): Promise<{ appliedImmediately: boolean; direction: 'TIGHTEN' | 'RELAX' | 'NEUTRAL' }>;
+  cancelRelaxation(key: string): Promise<void>;
+  toggleFavorite(packageName: string): Promise<{ ok: boolean; error?: string }>;
+  toggleHidden(packageName: string): Promise<{ ok: boolean; error?: string }>;
+  renameApp(packageName: string, newLabel: string): Promise<void>;
+  addGuardedApp(packageName: string): Promise<{ ok: boolean; error?: string }>;
+  requestRemoveGuardedApp(packageName: string): Promise<{ appliedImmediately: boolean }>;
+  startSessionFromGate(
+    packageName: string,
+    mode: 'base' | 'overtime',
+    intent: IntentReason,
+    bypassBoredom?: boolean,
+    nowWallMs?: number,
+    nowMonoMs?: number
+  ): Promise<{ opened: boolean; reason?: string }>;
+  pauseSession(): Promise<void>;
+  tickSession(
+    foregroundPackage: string,
+    elapsedSeconds: number,
+    nowWallMs?: number,
+    nowMonoMs?: number
+  ): Promise<{ hardClosed: boolean }>;
+  forceHardClose(packageName: string): Promise<void>;
+  requestEmergencyException(
+    packageName: string,
+    reason: string,
+    nowMonoMs?: number
+  ): Promise<{ ok: boolean; error?: string }>;
+  bookVacation(
+    startWallTimeMs: number,
+    durationHours: number,
+    nowWallMs?: number,
+    nowMonoMs?: number
+  ): Promise<{ ok: boolean; error?: string }>;
+  shortenVacation(hoursToRemove: number): Promise<{ ok: boolean; error?: string }>;
+  cancelVacation(): Promise<void>;
+  clearDigest(): Promise<void>;
+  wipeAllData(): Promise<void>;
+  getDisplayLabel(packageName: string, fallback: string): string;
+}
+
+function buildSnapshot(state: GuardStoreState): GuardPersistedSnapshot {
+  const base: Omit<GuardPersistedSnapshot, 'integrityTag'> = {
+    config: state.config,
+    runtime: state.runtime,
+    exceptions: state.exceptions,
+    upcomingVacation: state.upcomingVacation,
+    lastCompletedVacationEndWallMs: state.lastCompletedVacationEndWallMs,
+    pendingRelaxations: state.pendingRelaxations,
+    clockAnchor: state.clockAnchor,
+    clockTamperSuspected: state.clockTamperSuspected,
+  };
+  return {
+    ...base,
+    integrityTag: computeStateIntegrityTag(base),
+  };
+}
+
+function initialSnapshot(): GuardPersistedSnapshot {
+  const nowWall = Date.now();
+  const base: Omit<GuardPersistedSnapshot, 'integrityTag'> = {
+    config: { ...DEFAULT_CONFIG },
+    runtime: createInitialRuntimeState(DEFAULT_CONFIG, nowWall),
+    exceptions: {},
+    upcomingVacation: null,
+    lastCompletedVacationEndWallMs: null,
+    pendingRelaxations: [],
+    clockAnchor: createClockAnchor(nowWall, nowWall, 1, nowWall),
+    clockTamperSuspected: false,
+  };
+  return {
+    ...base,
+    integrityTag: computeStateIntegrityTag(base),
+  };
+}
+
+async function persist(state: GuardStoreState): Promise<void> {
+  const snapshot = buildSnapshot(state);
+  await DumbPhoneService.saveSnapshotJson(JSON.stringify(snapshot));
+}
+
+const seed = initialSnapshot();
+
+export const useGuardStore = create<GuardStoreState>((set, get) => ({
+  hydrated: false,
+  config: seed.config,
+  runtime: seed.runtime,
+  exceptions: seed.exceptions,
+  upcomingVacation: seed.upcomingVacation,
+  lastCompletedVacationEndWallMs: seed.lastCompletedVacationEndWallMs,
+  pendingRelaxations: seed.pendingRelaxations,
+  clockAnchor: seed.clockAnchor,
+  clockTamperSuspected: false,
+  installedApps: [],
+  permissions: {
+    isDefaultHome: false,
+    usageStatsGranted: true,
+    accessibilityEnabled: true,
+    overlayGranted: true,
+    notificationListenerGranted: true,
+    batteryOptimizationIgnored: false,
+  },
+  screenTimeMinutes: 0,
+  batteryLevel: 100,
+  digest: [],
+  onboardingDone: false,
+
+  async hydrate() {
+    const [raw, apps, perms, digest, clock] = await Promise.all([
+      DumbPhoneService.loadSnapshotJson(),
+      DumbPhoneService.getInstalledApps(),
+      DumbPhoneService.getPermissionStatus(),
+      DumbPhoneService.getDigestNotifications(),
+      DumbPhoneService.getMonotonicClock(),
+    ]);
+
+    const nowWall = clock.wallTimeMs;
+    const nowMono = clock.cumulativeElapsedMs;
+
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as GuardPersistedSnapshot;
+        const intact = verifyStateIntegrityTag(parsed);
+        const clockRead = readMonotonicClock(
+          parsed.clockAnchor,
+          nowWall,
+          clock.elapsedRealtimeMs,
+          clock.bootCount
+        );
+        const effectiveMono = clockRead.tamperSuspected
+          ? parsed.clockAnchor.cumulativeElapsedMs
+          : clockRead.effectiveCumulativeMs;
+
+        const mergedConfig: GuardRulesConfig = { ...DEFAULT_CONFIG, ...parsed.config };
+        const promoted = promoteMatureRelaxations(
+          mergedConfig,
+          parsed.pendingRelaxations ?? [],
+          effectiveMono
+        );
+        const nextRuntime = ensureCurrentDay(
+          parsed.runtime ?? createInitialRuntimeState(promoted.config, nowWall),
+          promoted.config,
+          nowWall,
+          effectiveMono
+        );
+
+        let upcomingVacation = parsed.upcomingVacation ?? null;
+        let lastCompletedVacationEndWallMs = parsed.lastCompletedVacationEndWallMs ?? null;
+        if (
+          upcomingVacation &&
+          !upcomingVacation.cancelled &&
+          nowWall >= upcomingVacation.endWallTimeMs
+        ) {
+          lastCompletedVacationEndWallMs = upcomingVacation.endWallTimeMs;
+          upcomingVacation = null;
+        }
+
+        const screenTimeMinutes = await DumbPhoneService.getTodayScreenTimeMinutes(
+          promoted.config.dayResetHour
+        );
+        const batteryLevel = await DumbPhoneService.getBatteryLevel();
+
+        set({
+          hydrated: true,
+          config: promoted.config,
+          runtime: nextRuntime,
+          exceptions: parsed.exceptions ?? {},
+          upcomingVacation,
+          lastCompletedVacationEndWallMs,
+          pendingRelaxations: promoted.pendingRelaxations,
+          clockAnchor: clockRead.tamperSuspected
+            ? parsed.clockAnchor
+            : createClockAnchor(nowWall, clock.elapsedRealtimeMs, clock.bootCount, effectiveMono),
+          clockTamperSuspected: !intact || clockRead.tamperSuspected || clock.tamperSuspected,
+          installedApps: apps,
+          permissions: perms,
+          screenTimeMinutes,
+          batteryLevel,
+          digest,
+        });
+        await persist(get());
+        return;
+      } catch {
+        // Fall through cleanly to fresh defaults rather than crashing launcher
+      }
+    }
+
+    const fresh = initialSnapshot();
+    const screenTimeMinutes = await DumbPhoneService.getTodayScreenTimeMinutes(
+      fresh.config.dayResetHour
+    );
+    const batteryLevel = await DumbPhoneService.getBatteryLevel();
+    set({
+      hydrated: true,
+      config: fresh.config,
+      runtime: ensureCurrentDay(fresh.runtime, fresh.config, nowWall, nowMono),
+      exceptions: {},
+      upcomingVacation: null,
+      lastCompletedVacationEndWallMs: null,
+      pendingRelaxations: [],
+      clockAnchor: createClockAnchor(nowWall, clock.elapsedRealtimeMs, clock.bootCount, nowMono),
+      clockTamperSuspected: clock.tamperSuspected,
+      installedApps: apps,
+      permissions: perms,
+      screenTimeMinutes,
+      batteryLevel,
+      digest,
+    });
+    await persist(get());
+  },
+
+  async refreshDeviceState() {
+    const [apps, perms, digest, screenTimeMinutes, batteryLevel] = await Promise.all([
+      DumbPhoneService.getInstalledApps(),
+      DumbPhoneService.getPermissionStatus(),
+      DumbPhoneService.getDigestNotifications(),
+      DumbPhoneService.getTodayScreenTimeMinutes(get().config.dayResetHour),
+      DumbPhoneService.getBatteryLevel(),
+    ]);
+    set({ installedApps: apps, permissions: perms, digest, screenTimeMinutes, batteryLevel });
+  },
+
+  completeOnboarding() {
+    set({ onboardingDone: true });
+  },
+
+  async setTheme(theme) {
+    set((s) => ({ config: { ...s.config, theme } }));
+    await persist(get());
+  },
+
+  async setAutoLaunch(enabled) {
+    set((s) => ({ config: { ...s.config, autoLaunchOnUniqueMatch: enabled } }));
+    await persist(get());
+  },
+
+  async setPauseOnDailyLimit(enabled) {
+    set((s) => ({ config: { ...s.config, pauseOnDailyLimitExceeded: enabled } }));
+    await persist(get());
+  },
+
+  async updateRule(key, newValue, nowMonoMs = Date.now()) {
+    const s = get();
+    const result = applyOrQueueRuleChange({
+      config: s.config,
+      pendingRelaxations: s.pendingRelaxations,
+      key,
+      newValue,
+      nowMonoMs,
+    });
+    set({
+      config: result.config,
+      pendingRelaxations: result.pendingRelaxations,
+    });
+    await persist(get());
+    return { appliedImmediately: result.appliedImmediately, direction: result.direction };
+  },
+
+  async cancelRelaxation(key) {
+    set((s) => ({
+      pendingRelaxations: cancelPendingRelaxation(s.pendingRelaxations, key),
+    }));
+    await persist(get());
+  },
+
+  async toggleFavorite(packageName) {
+    const s = get();
+    if (s.config.favoritePackages.includes(packageName)) {
+      set({
+        config: {
+          ...s.config,
+          favoritePackages: s.config.favoritePackages.filter((p) => p !== packageName),
+        },
+      });
+      await persist(get());
+      return { ok: true };
+    }
+    if (s.config.guardedPackages.includes(packageName)) {
+      return {
+        ok: false,
+        error: 'Guarded social apps cannot be pinned to Favorites.',
+      };
+    }
+    if (s.config.favoritePackages.length >= MAX_FAVORITES) {
+      return {
+        ok: false,
+        error: `Favorites are limited to ${MAX_FAVORITES} essential apps.`,
+      };
+    }
+    set({
+      config: {
+        ...s.config,
+        favoritePackages: [...s.config.favoritePackages, packageName],
+      },
+    });
+    await persist(get());
+    return { ok: true };
+  },
+
+  async toggleHidden(packageName) {
+    const s = get();
+    if (s.config.hiddenPackages.includes(packageName)) {
+      set({
+        config: {
+          ...s.config,
+          hiddenPackages: s.config.hiddenPackages.filter((p) => p !== packageName),
+        },
+      });
+      await persist(get());
+      return { ok: true };
+    }
+    try {
+      assertCanGuardOrHide(packageName, 'hide');
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : 'Protected system app.' };
+    }
+    set({
+      config: {
+        ...s.config,
+        hiddenPackages: [...s.config.hiddenPackages, packageName],
+        favoritePackages: s.config.favoritePackages.filter((p) => p !== packageName),
+      },
+    });
+    await persist(get());
+    return { ok: true };
+  },
+
+  async renameApp(packageName, newLabel) {
+    const clean = newLabel.trim().slice(0, 40);
+    set((s) => {
+      const next = { ...s.config.renamedApps };
+      if (!clean) {
+        delete next[packageName];
+      } else {
+        next[packageName] = clean;
+      }
+      return { config: { ...s.config, renamedApps: next } };
+    });
+    await persist(get());
+  },
+
+  async addGuardedApp(packageName) {
+    if (isCriticalSystemPackage(packageName)) {
+      return { ok: false, error: 'Protected system app cannot be guarded.' };
+    }
+    const s = get();
+    if (s.config.guardedPackages.includes(packageName)) {
+      return { ok: true };
+    }
+    const nextGuarded = [...s.config.guardedPackages, packageName];
+    await get().updateRule('guardedPackages', nextGuarded);
+    set((prev) => ({
+      config: {
+        ...prev.config,
+        favoritePackages: prev.config.favoritePackages.filter((p) => p !== packageName),
+      },
+    }));
+    await persist(get());
+    return { ok: true };
+  },
+
+  async requestRemoveGuardedApp(packageName) {
+    const nextGuarded = get().config.guardedPackages.filter((p) => p !== packageName);
+    const res = await get().updateRule('guardedPackages', nextGuarded);
+    return { appliedImmediately: res.appliedImmediately };
+  },
+
+  async startSessionFromGate(
+    packageName,
+    mode,
+    intent,
+    bypassBoredom = false,
+    nowWallMs = Date.now(),
+    nowMonoMs = Date.now()
+  ) {
+    const s = get();
+    const res = completeGateAndStartSession({
+      packageName,
+      intent,
+      mode,
+      runtime: s.runtime,
+      config: s.config,
+      nowWallMs,
+      nowMonoMs,
+      bypassBoredom,
+    });
+    set({ runtime: res.runtime });
+    await persist(get());
+    return { opened: res.opened, reason: res.reason };
+  },
+
+  async pauseSession() {
+    set((s) => ({ runtime: pauseActiveSession(s.runtime) }));
+    await persist(get());
+  },
+
+  async tickSession(
+    foregroundPackage,
+    elapsedSeconds,
+    nowWallMs = Date.now(),
+    nowMonoMs = Date.now()
+  ) {
+    const s = get();
+    if (
+      isVacationActiveNow(s.upcomingVacation, nowWallMs) ||
+      isExceptionActiveForPackage(s.exceptions, foregroundPackage, nowMonoMs)
+    ) {
+      return { hardClosed: false };
+    }
+    const res = tickActiveSession({
+      runtime: s.runtime,
+      config: s.config,
+      elapsedSeconds,
+      isScreenInteractive: true,
+      isKeyguardLocked: false,
+      foregroundPackage,
+      nowWallMs,
+      nowMonoMs,
+    });
+    set({ runtime: res.runtime });
+    await persist(get());
+    return { hardClosed: res.hardClosed };
+  },
+
+  async forceHardClose(packageName) {
+    const nowWall = Date.now();
+    set((s) => ({
+      runtime: triggerHardClose(s.runtime, s.config, packageName, nowWall, nowWall),
+    }));
+    await persist(get());
+  },
+
+  async requestEmergencyException(packageName, reason, nowMonoMs = Date.now()) {
+    const s = get();
+    try {
+      const res = activateEmergencyException({
+        exceptions: s.exceptions,
+        packageName,
+        reason,
+        config: s.config,
+        nowMonoMs,
+      });
+      if (!res.ok) return { ok: false, error: res.error };
+      set({ exceptions: res.exceptions });
+      await persist(get());
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : 'Exception rejected.' };
+    }
+  },
+
+  async bookVacation(startWallTimeMs, durationHours, nowWallMs = Date.now(), nowMonoMs = Date.now()) {
+    const s = get();
+    const res = scheduleVacationBreak({
+      id: `vac-${nowWallMs}`,
+      nowWallMs,
+      nowMonoMs,
+      startWallTimeMs,
+      durationHours,
+      config: s.config,
+      existingUpcoming: s.upcomingVacation,
+      lastCompletedEndWallMs: s.lastCompletedVacationEndWallMs,
+    });
+    if (!res.ok) return { ok: false, error: res.error };
+    set({ upcomingVacation: res.vacation });
+    await persist(get());
+    return { ok: true };
+  },
+
+  async shortenVacation(hoursToRemove) {
+    const s = get();
+    if (!s.upcomingVacation) return { ok: false, error: 'No scheduled break to shorten.' };
+    const res = mutateVacationBreak({
+      vacation: s.upcomingVacation,
+      newDurationHours: Math.max(1, s.upcomingVacation.durationHours - hoursToRemove),
+    });
+    if (!res.ok) return { ok: false, error: res.error };
+    set({ upcomingVacation: res.vacation });
+    await persist(get());
+    return { ok: true };
+  },
+
+  async cancelVacation() {
+    const s = get();
+    if (!s.upcomingVacation) return;
+    set({ upcomingVacation: cancelVacationBreak(s.upcomingVacation) });
+    await persist(get());
+  },
+
+  async clearDigest() {
+    await DumbPhoneService.clearDigestNotifications();
+    set({ digest: [] });
+  },
+
+  async wipeAllData() {
+    await DumbPhoneService.wipeAllData();
+    const fresh = initialSnapshot();
+    set({
+      config: fresh.config,
+      runtime: fresh.runtime,
+      exceptions: {},
+      upcomingVacation: null,
+      lastCompletedVacationEndWallMs: null,
+      pendingRelaxations: [],
+      clockAnchor: fresh.clockAnchor,
+      clockTamperSuspected: false,
+      digest: [],
+    });
+    await persist(get());
+  },
+
+  getDisplayLabel(packageName, fallback) {
+    return get().config.renamedApps[packageName] ?? fallback;
+  },
+}));
