@@ -1,0 +1,1520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dumb-Phone — Initial UI/UX Interactive Prototype</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    color: var(--foreground, #e5e5e5);
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .studio {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /* Compact top navigation strip */
+  .nav-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    flex: 1;
+    min-width: 0;
+  }
+  .tab-btn {
+    appearance: none;
+    border: 1px solid var(--border, rgba(128,128,128,0.28));
+    background: var(--secondary, rgba(128,128,128,0.12));
+    color: var(--secondary-foreground, var(--foreground, #d4d4d4));
+    border-radius: var(--radius, 8px);
+    padding: 5px 9px;
+    font-size: 11.5px;
+    font-weight: 500;
+    font-family: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: opacity 0.15s ease;
+  }
+  .tab-btn:hover { opacity: 0.85; }
+  .tab-btn.active {
+    background: var(--primary, #f5f5f5);
+    color: var(--primary-foreground, #0a0a0a);
+    border-color: var(--primary, #f5f5f5);
+  }
+
+  .surface-toggle {
+    display: inline-flex;
+    border: 1px solid var(--border, rgba(128,128,128,0.28));
+    border-radius: var(--radius, 8px);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .surf-btn {
+    appearance: none;
+    border: 0;
+    background: var(--secondary, rgba(128,128,128,0.12));
+    color: var(--muted-foreground, #999);
+    padding: 5px 9px;
+    font-size: 11px;
+    font-weight: 500;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .surf-btn.active {
+    background: var(--foreground, #fff);
+    color: var(--background, #000);
+  }
+
+  /* 2-column responsive stage */
+  .stage {
+    display: grid;
+    grid-template-columns: 332px minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  @media (max-width: 659px) {
+    .stage {
+      grid-template-columns: 1fr;
+    }
+    .phone-wrap {
+      justify-self: center;
+      width: 100%;
+      max-width: 332px;
+    }
+  }
+
+  /* Simulated Android Device */
+  .phone-wrap {
+    width: 100%;
+    max-width: 332px;
+  }
+  .phone-device {
+    --dp-bg: #000000;
+    --dp-elev: #0a0a0a;
+    --dp-fg: #f5f5f5;
+    --dp-muted: #8a8a8a;
+    --dp-dim: #4d4d4d;
+    --dp-border: #1f1f1f;
+    --dp-inv-bg: #f5f5f5;
+    --dp-inv-fg: #000000;
+    --dp-amber: #f59e0b;
+    --dp-red: #ef4444;
+    --dp-wire: #141414;
+
+    width: 100%;
+    height: 644px;
+    border-radius: 34px;
+    border: 2px solid var(--border, #333);
+    background: var(--dp-bg);
+    color: var(--dp-fg);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+  .phone-device[data-surface="eink"] {
+    --dp-bg: #f7f6f2;
+    --dp-elev: #eceae3;
+    --dp-fg: #111111;
+    --dp-muted: #57534e;
+    --dp-dim: #a8a29e;
+    --dp-border: #e5e3dc;
+    --dp-inv-bg: #111111;
+    --dp-inv-fg: #f7f6f2;
+    --dp-amber: #b45309;
+    --dp-red: #b91c1c;
+    --dp-wire: #e2dfd7;
+  }
+
+  .mono {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dp-status {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 22px 6px;
+    font-size: 11px;
+    color: var(--dp-muted);
+    letter-spacing: 0.02em;
+    flex-shrink: 0;
+  }
+
+  .dp-viewport {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px 22px 12px;
+    display: flex;
+    flex-direction: column;
+    scrollbar-width: thin;
+  }
+  .dp-viewport::-webkit-scrollbar { width: 3px; }
+  .dp-viewport::-webkit-scrollbar-thumb { background: var(--dp-border); }
+
+  .dp-home-bar-wrap {
+    flex-shrink: 0;
+    padding: 8px 0 11px;
+    display: flex;
+    justify-content: center;
+    cursor: pointer;
+    border: 0;
+    background: transparent;
+    width: 100%;
+  }
+  .dp-home-bar {
+    width: 104px;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--dp-dim);
+    opacity: 0.7;
+  }
+  .dp-home-bar-wrap:hover .dp-home-bar {
+    background: var(--dp-fg);
+    opacity: 1;
+  }
+
+  /* Inline phone toast */
+  .dp-toast {
+    position: absolute;
+    left: 18px;
+    right: 18px;
+    bottom: 32px;
+    background: var(--dp-elev);
+    border: 1px solid var(--dp-border);
+    color: var(--dp-fg);
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    text-align: center;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+  .dp-toast.show { opacity: 1; transform: translateY(0); }
+
+  /* Phone screen typography & primitives */
+  .dp-clock {
+    font-size: 46px;
+    font-weight: 300;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    margin-top: 12px;
+  }
+  .dp-date {
+    font-size: 12px;
+    color: var(--dp-muted);
+    margin-top: 6px;
+  }
+  .dp-metric-block {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--dp-border);
+  }
+  .dp-metric-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 12px;
+  }
+  .dp-bar-track {
+    width: 100%;
+    height: 2px;
+    background: var(--dp-border);
+    margin-top: 8px;
+    overflow: hidden;
+  }
+  .dp-bar-fill {
+    height: 100%;
+    background: var(--dp-fg);
+    transition: width 0.25s ease, background 0.25s ease;
+  }
+  .dp-alert-box {
+    margin-top: 12px;
+    padding: 9px 11px;
+    border: 1px solid var(--dp-border);
+    background: var(--dp-elev);
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+  .dp-alert-amber { border-color: var(--dp-amber); color: var(--dp-amber); }
+  .dp-alert-red { border-color: var(--dp-red); color: var(--dp-red); }
+
+  .dp-favs {
+    margin-top: auto;
+    padding-top: 20px;
+    padding-bottom: 12px;
+    display: flex;
+    flex-direction: column;
+  }
+  .dp-fav-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--dp-fg);
+    text-align: left;
+    font-family: inherit;
+    font-size: 21px;
+    font-weight: 400;
+    padding: 9px 0;
+    cursor: pointer;
+    letter-spacing: -0.01em;
+    transition: opacity 0.12s ease;
+  }
+  .dp-fav-btn:hover { opacity: 0.65; }
+
+  .dp-footer-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-top: 10px;
+    border-top: 1px solid var(--dp-border);
+    font-size: 11.5px;
+  }
+  .dp-link {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--dp-muted);
+    font-family: inherit;
+    font-size: 11.5px;
+    padding: 4px 0;
+    cursor: pointer;
+  }
+  .dp-link:hover { color: var(--dp-fg); }
+
+  /* Drawer */
+  .dp-search-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--dp-border);
+  }
+  .dp-search {
+    width: 100%;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--dp-dim);
+    color: var(--dp-fg);
+    font-family: inherit;
+    font-size: 16px;
+    padding: 6px 0;
+    outline: none;
+  }
+  .dp-search:focus { border-bottom-color: var(--dp-fg); }
+  .dp-search::placeholder { color: var(--dp-dim); }
+  .dp-badge {
+    display: inline-block;
+    font-size: 10px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border: 1px solid var(--dp-border);
+    color: var(--dp-muted);
+  }
+  .dp-badge-live {
+    border-color: var(--dp-fg);
+    color: var(--dp-fg);
+  }
+  .dp-app-row {
+    width: 100%;
+    appearance: none;
+    border: 0;
+    border-bottom: 1px solid var(--dp-border);
+    background: transparent;
+    color: var(--dp-fg);
+    font-family: inherit;
+    font-size: 15px;
+    padding: 11px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    cursor: pointer;
+    text-align: left;
+  }
+  .dp-app-row:hover { opacity: 0.72; }
+  .dp-app-meta {
+    font-size: 10.5px;
+    color: var(--dp-muted);
+  }
+  .dp-sheet {
+    margin-top: 10px;
+    padding: 11px;
+    border: 1px solid var(--dp-border);
+    background: var(--dp-elev);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  /* Buttons inside phone */
+  .dp-btn {
+    width: 100%;
+    appearance: none;
+    border: 1px solid var(--dp-border);
+    background: var(--dp-elev);
+    color: var(--dp-fg);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 10px 12px;
+    cursor: pointer;
+    text-align: center;
+    transition: opacity 0.15s ease;
+  }
+  .dp-btn:hover:not(:disabled) { opacity: 0.85; }
+  .dp-btn:disabled {
+    color: var(--dp-dim);
+    border-color: var(--dp-border);
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+  .dp-btn-primary {
+    background: var(--dp-inv-bg);
+    color: var(--dp-inv-fg);
+    border-color: var(--dp-inv-bg);
+  }
+  .dp-btn-sm {
+    padding: 6px 9px;
+    font-size: 11.5px;
+    width: auto;
+  }
+  .dp-btn-amber {
+    border-color: var(--dp-amber);
+    color: var(--dp-amber);
+    background: transparent;
+  }
+
+  /* Mindful Gate breathing ring */
+  .gate-center {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 14px;
+  }
+  @keyframes dpBreathe {
+    0%, 100% { transform: scale(0.88); opacity: 0.55; }
+    50% { transform: scale(1.06); opacity: 1; }
+  }
+  .breathe-ring {
+    width: 116px;
+    height: 116px;
+    border-radius: 50%;
+    border: 1px solid var(--dp-fg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation: dpBreathe 4s ease-in-out infinite;
+  }
+  .breathe-num {
+    font-size: 36px;
+    font-weight: 300;
+  }
+  .intent-list {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .intent-opt {
+    width: 100%;
+    appearance: none;
+    border: 1px solid var(--dp-border);
+    background: transparent;
+    color: var(--dp-muted);
+    padding: 9px 11px;
+    font-family: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+  }
+  .intent-opt.selected {
+    border-color: var(--dp-fg);
+    color: var(--dp-fg);
+    background: var(--dp-elev);
+  }
+
+  /* Simulated feed behind floating pill */
+  .feed-bg {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-top: 8px;
+  }
+  .wire-card {
+    border: 1px solid var(--dp-border);
+    background: var(--dp-wire);
+    opacity: 0.55;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .wire-line {
+    height: 7px;
+    background: var(--dp-dim);
+    opacity: 0.35;
+  }
+  .wire-media {
+    height: 118px;
+    background: var(--dp-bg);
+    border: 1px solid var(--dp-border);
+  }
+  .floating-pill {
+    position: absolute;
+    top: 4px;
+    right: 0;
+    background: var(--dp-elev);
+    border: 1px solid var(--dp-fg);
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 12.5px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--dp-fg);
+  }
+  .pill-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--dp-fg);
+  }
+  .floating-pill.amber { border-color: var(--dp-amber); color: var(--dp-amber); }
+  .floating-pill.amber .pill-dot { background: var(--dp-amber); }
+  .floating-pill.red { border-color: var(--dp-red); color: var(--dp-red); }
+  .floating-pill.red .pill-dot { background: var(--dp-red); }
+
+  .shorts-toast {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 48%;
+    background: var(--dp-elev);
+    border: 1px solid var(--dp-fg);
+    padding: 14px;
+    text-align: center;
+    font-size: 12px;
+  }
+
+  /* Generic section blocks inside phone */
+  .dp-h {
+    font-size: 18px;
+    font-weight: 500;
+    margin: 4px 0 4px;
+    letter-spacing: -0.01em;
+  }
+  .dp-sub {
+    font-size: 11.5px;
+    color: var(--dp-muted);
+    margin: 0 0 12px;
+    line-height: 1.4;
+  }
+  .dp-card-row {
+    border: 1px solid var(--dp-border);
+    padding: 11px;
+    margin-bottom: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .dp-flex-between {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .chip-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .dp-chip {
+    appearance: none;
+    border: 1px solid var(--dp-border);
+    background: transparent;
+    color: var(--dp-fg);
+    font-family: inherit;
+    font-size: 11px;
+    padding: 8px 4px;
+    text-align: center;
+    cursor: pointer;
+  }
+  .dp-chip.selected {
+    background: var(--dp-inv-bg);
+    color: var(--dp-inv-fg);
+    border-color: var(--dp-inv-bg);
+  }
+  .dp-chip:disabled {
+    color: var(--dp-dim);
+    border-style: dashed;
+    cursor: not-allowed;
+    opacity: 0.65;
+  }
+  .dp-inner-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border: 1px solid var(--dp-border);
+    margin-bottom: 12px;
+  }
+  .dp-inner-tab {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--dp-muted);
+    padding: 7px 6px;
+    font-family: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .dp-inner-tab.active {
+    background: var(--dp-inv-bg);
+    color: var(--dp-inv-fg);
+    font-weight: 500;
+  }
+
+  /* Right-hand inspector card */
+  .inspector {
+    background: var(--card, rgba(128,128,128,0.08));
+    border: 1px solid var(--border, rgba(128,128,128,0.25));
+    border-radius: var(--radius, 10px);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .insp-head {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border-bottom: 1px solid var(--border, rgba(128,128,128,0.2));
+    padding-bottom: 11px;
+  }
+  .insp-title {
+    font-size: 15.5px;
+    font-weight: 600;
+    margin: 0;
+    color: var(--foreground, #fff);
+  }
+  .insp-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 10.5px;
+  }
+  .meta-pill {
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: 1px solid var(--border, rgba(128,128,128,0.28));
+    background: var(--secondary, rgba(128,128,128,0.12));
+    color: var(--muted-foreground, #aaa);
+  }
+  .insp-section-label {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted-foreground, #999);
+    margin: 0 0 6px;
+    font-weight: 600;
+  }
+  .preset-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .preset-btn {
+    appearance: none;
+    border: 1px solid var(--border, rgba(128,128,128,0.28));
+    background: var(--secondary, rgba(128,128,128,0.1));
+    color: var(--foreground, #ddd);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 11.5px;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .preset-btn.active {
+    background: var(--primary, #f5f5f5);
+    color: var(--primary-foreground, #000);
+    border-color: var(--primary, #f5f5f5);
+    font-weight: 500;
+  }
+  .insp-list {
+    margin: 0;
+    padding-left: 16px;
+    color: var(--muted-foreground, #b5b5b5);
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .insp-list strong {
+    color: var(--foreground, #f0f0f0);
+    font-weight: 500;
+  }
+  .status-strip {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border, rgba(128,128,128,0.2));
+  }
+  .stat-cell {
+    border: 1px solid var(--border, rgba(128,128,128,0.2));
+    border-radius: 6px;
+    padding: 8px 10px;
+  }
+  .stat-k {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground, #999);
+  }
+  .stat-v {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--foreground, #f0f0f0);
+    margin-top: 2px;
+  }
+  .flow-hint {
+    font-size: 11.5px;
+    color: var(--muted-foreground, #999);
+    border-top: 1px solid var(--border, rgba(128,128,128,0.2));
+    padding-top: 10px;
+  }
+</style>
+</head>
+<body>
+<div class="studio">
+  <div class="nav-strip">
+    <div class="tabs" id="screenTabs" role="tablist" aria-label="Prototype screens"></div>
+    <div class="surface-toggle" aria-label="Phone surface theme">
+      <button type="button" class="surf-btn active" data-surface-btn="oled">OLED</button>
+      <button type="button" class="surf-btn" data-surface-btn="eink">E-Ink</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="phone-wrap">
+      <div class="phone-device" id="phoneDevice" data-surface="oled">
+        <div class="dp-status mono">
+          <span id="statusClock">15:42</span>
+          <span id="statusRight">78%</span>
+        </div>
+        <div class="dp-viewport" id="phoneViewport"></div>
+        <button type="button" class="dp-home-bar-wrap" id="homeBarBtn" title="Return to Home Screen" aria-label="Return to Home Screen">
+          <span class="dp-home-bar"></span>
+        </button>
+        <div class="dp-toast" id="dpToast"></div>
+      </div>
+    </div>
+
+    <aside class="inspector" id="inspectorPanel"></aside>
+  </div>
+</div>
+
+<script>
+(function () {
+  var SCREENS = [
+    { id: 'home', label: '1. Home' },
+    { id: 'drawer', label: '2. Drawer' },
+    { id: 'gate', label: '3. Mindful Gate' },
+    { id: 'pill', label: '4. In-App Pill' },
+    { id: 'lock', label: '5. Lock & +3m' },
+    { id: 'exception', label: '6. 72h Exception' },
+    { id: 'vacation', label: '7. 48h+ Vacation' },
+    { id: 'digest', label: '8. Digest & Rules' }
+  ];
+
+  var APPS = [
+    { name: 'Bank', pkg: 'com.bank.app', kind: 'util' },
+    { name: 'Calendar', pkg: 'com.google.android.calendar', kind: 'util' },
+    { name: 'Camera', pkg: 'com.android.camera', kind: 'util' },
+    { name: 'Chrome', pkg: 'com.android.chrome', kind: 'util' },
+    { name: 'Facebook', pkg: 'com.facebook.katana', kind: 'social', locked: true },
+    { name: 'Instagram', pkg: 'com.instagram.android', kind: 'social', locked: false },
+    { name: 'Maps', pkg: 'com.google.android.apps.maps', kind: 'util' },
+    { name: 'Notes', pkg: 'com.keep.notes', kind: 'util' },
+    { name: 'Phone', pkg: 'com.android.dialer', kind: 'util' },
+    { name: 'Slack', pkg: 'com.Slack', kind: 'work' },
+    { name: 'TikTok', pkg: 'com.zhiliaoapp.musically', kind: 'social', locked: true },
+    { name: 'WhatsApp', pkg: 'com.whatsapp', kind: 'util' },
+    { name: 'X', pkg: 'com.twitter.android', kind: 'social', locked: false },
+    { name: 'YouTube', pkg: 'com.google.android.youtube', kind: 'shorts' }
+  ];
+
+  var state = {
+    screen: 'vacation',
+    surface: 'oled',
+    homePreset: 'normal', // normal | amber | exceeded
+    drawerQuery: '',
+    drawerSheetApp: null,
+    gateMode: 'base', // base | overtime
+    gateTarget: 'Instagram',
+    gateSec: 5,
+    gateIntent: 'message', // message | work | boredom
+    pillMode: 'normal', // normal | amber | red | shorts
+    pillSec: 161, // 02:41
+    lockMode: 'cooldown', // cooldown | overtime | exhausted
+    cooldownSec: 1182, // 19:42
+    burstsLeft: 2,
+    exceptions: {
+      Instagram: { status: 'ready', label: 'Available', pct: 0, confirm: false },
+      Facebook: { status: 'locked', label: '2d 14h 18m left', pct: 26, confirm: false },
+      X: { status: 'ready', label: 'Available', pct: 0, confirm: false },
+      TikTok: { status: 'locked', label: '0d 19h 04m left', pct: 74, confirm: false }
+    },
+    vacView: 'book', // book | upcoming
+    vacDay: 2, // 0=today locked, 1=tmrw locked, 2=+48h
+    vacHours: 72,
+    digestTab: 'digest', // digest | rules
+    digestItems: [
+      { app: 'Instagram', time: '14:12', text: 'Omar: sent a link' },
+      { app: 'X', time: '13:50', text: '3 replies on your thread' },
+      { app: 'Facebook', time: '12:04', text: 'Event reminder tonight' },
+      { app: 'TikTok', time: '11:20', text: '2 digests silenced' }
+    ],
+    pendingRelax: true,
+    poolSec: 734 // 12:14
+  };
+
+  var toastTimer = null;
+  function showToast(msg) {
+    var el = document.getElementById('dpToast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2200);
+  }
+
+  function fmtMMSS(s) {
+    var clamped = Math.max(0, s);
+    var m = Math.floor(clamped / 60);
+    var r = clamped % 60;
+    return String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
+  }
+
+  function setScreen(id) {
+    state.screen = id;
+    if (id === 'gate') {
+      state.gateSec = state.gateMode === 'overtime' ? 10 : 5;
+    }
+    renderAll();
+  }
+
+  function renderTabs() {
+    var wrap = document.getElementById('screenTabs');
+    wrap.innerHTML = '';
+    SCREENS.forEach(function (s) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tab-btn' + (state.screen === s.id ? ' active' : '');
+      btn.textContent = s.label;
+      btn.onclick = function () { setScreen(s.id); };
+      wrap.appendChild(btn);
+    });
+  }
+
+  function renderHome(vp) {
+    var metrics = {
+      normal: { used: '1h 22m', pct: 55, note: '1h 08m left today', cls: '', fillColor: 'var(--dp-fg)', banner: '' },
+      amber: { used: '2h 08m', pct: 85, note: '22m left before daily limit', cls: 'dp-alert-amber', fillColor: 'var(--dp-amber)', banner: '<div class="dp-alert-box dp-alert-amber">Approaching daily limit (85%). Wrap up non-essential apps.</div>' },
+      exceeded: { used: '2h 55m', pct: 100, note: 'Daily limit exceeded by +25m', cls: 'dp-alert-red', fillColor: 'var(--dp-red)', banner: '<div class="dp-alert-box dp-alert-red">Daily limit exceeded (+25m). 5s pause active on non-essential apps.</div>' }
+    }[state.homePreset];
+
+    var favs = ['Phone', 'WhatsApp', 'Camera', 'Maps', 'Notes', 'Bank'];
+    vp.innerHTML =
+      '<div class="dp-clock mono">15:42</div>' +
+      '<div class="dp-date">Saturday, Dec 26 · 78%</div>' +
+      '<div class="dp-metric-block">' +
+        '<div class="dp-metric-row">' +
+          '<span style="color:var(--dp-muted)">Screen time</span>' +
+          '<span class="mono" style="color:' + (state.homePreset === 'normal' ? 'var(--dp-fg)' : metrics.fillColor) + '">' + metrics.used + ' <span style="color:var(--dp-dim)">/ 2h 30m</span></span>' +
+        '</div>' +
+        '<div class="dp-bar-track"><div class="dp-bar-fill" style="width:' + metrics.pct + '%;background:' + metrics.fillColor + '"></div></div>' +
+        '<div class="mono" style="font-size:10.5px;color:var(--dp-muted);margin-top:6px">' + metrics.note + '</div>' +
+        metrics.banner +
+      '</div>' +
+      '<div class="dp-favs">' +
+        favs.map(function (name) {
+          return '<button type="button" class="dp-fav-btn" data-fav="' + name + '">' + name + '</button>';
+        }).join('') +
+      '</div>' +
+      '<div class="dp-footer-actions">' +
+        '<button type="button" class="dp-link" id="goDrawer">↑ All Apps</button>' +
+        '<button type="button" class="dp-link mono" id="goGuard">Guard · ' + Math.floor(state.poolSec / 60) + 'm →</button>' +
+      '</div>';
+
+    vp.querySelectorAll('[data-fav]').forEach(function (el) {
+      el.onclick = function () {
+        var extra = state.homePreset === 'exceeded' ? ' (5s pause applied)' : '';
+        showToast('Opened ' + el.getAttribute('data-fav') + extra);
+      };
+    });
+    vp.querySelector('#goDrawer').onclick = function () { setScreen('drawer'); };
+    vp.querySelector('#goGuard').onclick = function () { setScreen('digest'); };
+  }
+
+  function renderDrawer(vp) {
+    var q = state.drawerQuery.trim().toLowerCase();
+    var filtered = APPS.filter(function (a) {
+      if (!q) return true;
+      if (q === 'work') return a.kind === 'work';
+      return a.name.toLowerCase().indexOf(q) !== -1;
+    });
+    var autoMatch = filtered.length === 1;
+
+    var rowsHtml = filtered.map(function (a) {
+      var meta = '';
+      if (a.kind === 'work') meta = '[W]';
+      else if (a.kind === 'shorts') meta = 'shorts blocked';
+      else if (a.kind === 'social') {
+        meta = a.locked ? 'locked · 19:42' : Math.floor(state.poolSec / 60) + 'm pool';
+      }
+      return '<button type="button" class="dp-app-row" data-pkg="' + a.name + '" data-kind="' + a.kind + '" data-locked="' + (a.locked ? '1' : '0') + '">' +
+        '<span>' + a.name + '</span>' +
+        '<span class="dp-app-meta mono">' + meta + '</span>' +
+      '</button>';
+    }).join('') || '<div class="dp-sub" style="padding:18px 0">No matching apps.</div>';
+
+    var sheetHtml = '';
+    if (state.drawerSheetApp) {
+      var isSoc = state.drawerSheetApp.kind === 'social';
+      sheetHtml = '<div class="dp-sheet">' +
+        '<div class="dp-flex-between"><strong>' + state.drawerSheetApp.name + '</strong><button type="button" class="dp-link" id="closeSheet">Close</button></div>' +
+        '<div style="color:var(--dp-muted)">Rename label · Hide from drawer</div>' +
+        '<div style="color:' + (isSoc ? 'var(--dp-amber)' : 'var(--dp-fg)') + '">' +
+          (isSoc ? 'Pin to Favorites blocked (Guarded Social)' : 'Pin to Favorites available') +
+        '</div>' +
+      '</div>';
+    }
+
+    vp.innerHTML =
+      '<div class="dp-search-wrap">' +
+        '<input type="text" class="dp-search" id="drawerInput" placeholder="Search apps..." value="' + state.drawerQuery.replace(/"/g, '&quot;') + '">' +
+        '<div class="dp-flex-between">' +
+          '<span class="dp-badge mono ' + (autoMatch ? 'dp-badge-live' : '') + '">' + (autoMatch ? 'AUTO-LAUNCH · 1 MATCH' : 'AUTO-LAUNCH ON 1 MATCH') + '</span>' +
+          '<button type="button" class="dp-link" id="toggleSheet">Manage</button>' +
+        '</div>' +
+      '</div>' +
+      '<div style="flex:1;overflow-y:auto">' + rowsHtml + '</div>' +
+      sheetHtml;
+
+    var inp = vp.querySelector('#drawerInput');
+    inp.oninput = function (e) {
+      state.drawerQuery = e.target.value;
+      renderDrawer(vp);
+      var ref = vp.querySelector('#drawerInput');
+      if (ref) { ref.focus(); ref.setSelectionRange(ref.value.length, ref.value.length); }
+    };
+    vp.querySelector('#toggleSheet').onclick = function () {
+      state.drawerSheetApp = state.drawerSheetApp ? null : APPS[5]; // Instagram demo
+      renderDrawer(vp);
+    };
+    var cs = vp.querySelector('#closeSheet');
+    if (cs) cs.onclick = function () { state.drawerSheetApp = null; renderDrawer(vp); };
+
+    vp.querySelectorAll('.dp-app-row').forEach(function (btn) {
+      btn.onclick = function () {
+        var name = btn.getAttribute('data-pkg');
+        var kind = btn.getAttribute('data-kind');
+        var locked = btn.getAttribute('data-locked') === '1';
+        if (kind === 'social') {
+          if (locked) {
+            state.lockMode = 'cooldown';
+            setScreen('lock');
+          } else {
+            state.gateTarget = name;
+            state.gateMode = 'base';
+            setScreen('gate');
+          }
+        } else {
+          showToast('Launched ' + name + (kind === 'shorts' ? ' (Shorts guard ON)' : ''));
+        }
+      };
+    });
+  }
+
+  function renderGate(vp) {
+    var isOT = state.gateMode === 'overtime';
+    var isBored = state.gateIntent === 'boredom';
+    var ready = state.gateSec <= 0;
+    var subText = isOT
+      ? 'Overtime burst #' + (4 - state.burstsLeft) + ' of 3 · +3:00 then 20:00 lock'
+      : 'Shared pool · ' + fmtMMSS(state.poolSec) + ' remaining today';
+
+    var intents = [
+      { id: 'message', label: 'Specific message' },
+      { id: 'work', label: 'Work / task' },
+      { id: 'boredom', label: 'Boredom / habit' }
+    ];
+
+    vp.innerHTML =
+      '<div class="gate-center">' +
+        '<div>' +
+          '<div class="dp-badge mono">' + (isOT ? 'OVERTIME GATE · 10S' : 'MINDFUL GATE · 5S') + '</div>' +
+          '<div class="dp-h" style="margin-top:8px">' + state.gateTarget + '</div>' +
+          '<div class="dp-sub mono" style="margin-bottom:0">' + subText + '</div>' +
+        '</div>' +
+        '<div class="breathe-ring">' +
+          '<div class="breathe-num mono">' + (ready ? 'OK' : state.gateSec + 's') + '</div>' +
+        '</div>' +
+        '<div class="intent-list">' +
+          intents.map(function (it) {
+            return '<button type="button" class="intent-opt' + (state.gateIntent === it.id ? ' selected' : '') + '" data-intent="' + it.id + '">' +
+              '<span>' + it.label + '</span>' +
+              '<span class="mono">' + (state.gateIntent === it.id ? '●' : '○') + '</span>' +
+            '</button>';
+          }).join('') +
+        '</div>' +
+        '<div style="width:100%;display:flex;flex-direction:column;gap:6px;margin-top:4px">' +
+          (isBored
+            ? '<button type="button" class="dp-btn dp-btn-primary" id="gateClose">Close & Return Home</button>' +
+              '<button type="button" class="dp-link" id="gateEnter" ' + (ready ? '' : 'disabled') + '>' + (ready ? 'Enter anyway →' : 'Wait ' + state.gateSec + 's to continue') + '</button>'
+            : '<button type="button" class="dp-btn dp-btn-primary" id="gateEnter" ' + (ready ? '' : 'disabled') + '>' + (ready ? 'Enter ' + state.gateTarget : 'Breathe (' + state.gateSec + 's)') + '</button>' +
+              '<button type="button" class="dp-link" id="gateClose">Close & Return Home</button>'
+          ) +
+        '</div>' +
+      '</div>';
+
+    vp.querySelectorAll('[data-intent]').forEach(function (el) {
+      el.onclick = function () { state.gateIntent = el.getAttribute('data-intent'); renderGate(vp); };
+    });
+    vp.querySelector('#gateClose').onclick = function () { setScreen('home'); };
+    var ent = vp.querySelector('#gateEnter');
+    if (ent) ent.onclick = function () {
+      if (state.gateSec > 0) return;
+      state.pillMode = 'normal';
+      state.pillSec = isOT ? 180 : Math.min(state.poolSec, 161);
+      setScreen('pill');
+    };
+  }
+
+  function renderPill(vp) {
+    var pillCls = state.pillMode === 'amber' ? 'amber' : (state.pillMode === 'red' ? 'red' : '');
+    var secVal = state.pillMode === 'amber' ? Math.min(state.pillSec, 48) : (state.pillMode === 'red' ? Math.min(state.pillSec, 12) : state.pillSec);
+    var shortsHtml = state.pillMode === 'shorts'
+      ? '<div class="shorts-toast"><strong>Shorts blocked</strong><div style="color:var(--dp-muted);margin-top:4px">Long-form video stays open · auto-back sent</div></div>'
+      : '';
+
+    vp.innerHTML =
+      '<div class="dp-sub mono" style="margin-bottom:6px">Simulated app: ' + (state.pillMode === 'shorts' ? 'YouTube' : 'Instagram') + '</div>' +
+      '<div class="feed-bg">' +
+        '<div class="floating-pill mono ' + pillCls + '" id="livePill"><span class="pill-dot"></span><span id="pillClock">' + fmtMMSS(secVal) + '</span></div>' +
+        '<div class="wire-card"><div class="wire-line" style="width:42%"></div><div class="wire-media"></div><div class="wire-line" style="width:76%"></div></div>' +
+        '<div class="wire-card"><div class="wire-line" style="width:36%"></div><div class="wire-media" style="height:100px"></div><div class="wire-line" style="width:64%"></div></div>' +
+        shortsHtml +
+      '</div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;padding-top:10px;border-top:1px solid var(--dp-border)">' +
+        '<span class="mono" style="font-size:10px;color:var(--dp-muted)">Drag to snap · tap-through</span>' +
+        '<button type="button" class="dp-link mono" id="simExpire">Simulate 00:00 →</button>' +
+      '</div>';
+
+    vp.querySelector('#simExpire').onclick = function () {
+      state.lockMode = 'cooldown';
+      state.cooldownSec = 1200;
+      setScreen('lock');
+    };
+  }
+
+  function renderLock(vp) {
+    if (state.lockMode === 'cooldown') {
+      var pct = Math.round(((1200 - state.cooldownSec) / 1200) * 100);
+      vp.innerHTML =
+        '<div class="gate-center">' +
+          '<div class="dp-badge mono">MANDATORY COOLDOWN</div>' +
+          '<div class="mono" id="cdHero" style="font-size:52px;font-weight:300;line-height:1">' + fmtMMSS(state.cooldownSec) + '</div>' +
+          '<div class="dp-sub" style="margin:0;max-width:230px">Hard close at 15:42 · 0s grace.<br>All guarded social apps share this cooldown.</div>' +
+          '<div style="width:100%;max-width:220px"><div class="dp-bar-track"><div class="dp-bar-fill" style="width:' + pct + '%"></div></div></div>' +
+          '<div style="width:100%;display:flex;flex-direction:column;gap:8px;margin-top:12px">' +
+            '<button type="button" class="dp-btn dp-btn-primary" id="lockHome">Return Home</button>' +
+            '<button type="button" class="dp-btn" id="lockExc">Emergency Exception (72h)</button>' +
+          '</div>' +
+        '</div>';
+      vp.querySelector('#lockHome').onclick = function () { setScreen('home'); };
+      vp.querySelector('#lockExc').onclick = function () { setScreen('exception'); };
+    } else if (state.lockMode === 'overtime') {
+      vp.innerHTML =
+        '<div class="gate-center">' +
+          '<div class="dp-badge mono">COOLDOWN COMPLETE</div>' +
+          '<div class="dp-h" style="font-size:22px">+3m Overtime Ready</div>' +
+          '<div class="dp-sub mono" style="margin:0">' + state.burstsLeft + ' of 3 bursts left today</div>' +
+          '<div class="dp-alert-box" style="width:100%;text-align:left">10s gate → 180s session → immediate auto-close → fresh 20:00 lock.</div>' +
+          '<div style="width:100%;display:flex;flex-direction:column;gap:8px;margin-top:8px">' +
+            '<button type="button" class="dp-btn dp-btn-primary" id="reqOT">Request +3m Micro-Burst</button>' +
+            '<button type="button" class="dp-link" id="lockHome2">Stay off & Return Home</button>' +
+          '</div>' +
+        '</div>';
+      vp.querySelector('#reqOT').onclick = function () {
+        state.gateMode = 'overtime';
+        state.gateTarget = 'Instagram';
+        setScreen('gate');
+      };
+      vp.querySelector('#lockHome2').onclick = function () { setScreen('home'); };
+    } else {
+      vp.innerHTML =
+        '<div class="gate-center">' +
+          '<div class="dp-badge mono" style="border-color:var(--dp-red);color:var(--dp-red)">DAILY EXHAUSTED</div>' +
+          '<div class="mono" style="font-size:38px;font-weight:300">04:00 AM</div>' +
+          '<div class="dp-sub" style="margin:0;max-width:230px">Base 15m + 3/3 overtime bursts used.<br>Resets in <span class="mono">12h 18m</span>.</div>' +
+          '<div style="width:100%;display:flex;flex-direction:column;gap:8px;margin-top:12px">' +
+            '<button type="button" class="dp-btn dp-btn-primary" id="lockHome3">Return Home</button>' +
+            '<button type="button" class="dp-btn" id="lockExc2">Check 72h Exceptions</button>' +
+          '</div>' +
+        '</div>';
+      vp.querySelector('#lockHome3').onclick = function () { setScreen('home'); };
+      vp.querySelector('#lockExc2').onclick = function () { setScreen('exception'); };
+    }
+  }
+
+  function renderException(vp) {
+    var names = Object.keys(state.exceptions);
+    var rows = names.map(function (name) {
+      var e = state.exceptions[name];
+      if (e.confirm) {
+        return '<div class="dp-card-row" style="border-color:var(--dp-amber)">' +
+          '<div class="dp-flex-between"><strong>Confirm ' + name + '</strong><span class="mono" style="font-size:10.5px;color:var(--dp-amber)">15m → 72h lock</span></div>' +
+          '<div class="dp-sub" style="margin:0">Unlocks only ' + name + '. Other apps stay locked.</div>' +
+          '<div style="display:flex;gap:6px;margin-top:2px">' +
+            '<button type="button" class="dp-btn dp-btn-primary dp-btn-sm" data-confirm-yes="' + name + '">Work urgent</button>' +
+            '<button type="button" class="dp-btn dp-btn-sm" data-confirm-no="' + name + '">Cancel</button>' +
+          '</div>' +
+        '</div>';
+      }
+      var statusColor = e.status === 'active' ? 'var(--dp-amber)' : (e.status === 'ready' ? 'var(--dp-fg)' : 'var(--dp-muted)');
+      var actionHtml = e.status === 'ready'
+        ? '<button type="button" class="dp-btn dp-btn-sm" data-unlock="' + name + '">Unlock 15m</button>'
+        : '<span class="mono" style="font-size:10.5px;color:' + statusColor + '">' + (e.status === 'active' ? 'ACTIVE' : 'LOCKED') + '</span>';
+      return '<div class="dp-card-row">' +
+        '<div class="dp-flex-between">' +
+          '<div><strong>' + name + '</strong><div class="mono" style="font-size:10.5px;color:' + statusColor + '">' + e.label + '</div></div>' +
+          actionHtml +
+        '</div>' +
+        (e.status !== 'ready' ? '<div class="dp-bar-track" style="margin-top:2px"><div class="dp-bar-fill" style="width:' + e.pct + '%;background:' + (e.status === 'active' ? 'var(--dp-amber)' : 'var(--dp-dim)') + '"></div></div>' : '') +
+      '</div>';
+    }).join('');
+
+    vp.innerHTML =
+      '<div class="dp-h">Emergency Exceptions</div>' +
+      '<div class="dp-sub">15m single-app pass · strictly once every 72h per app.</div>' +
+      rows;
+
+    vp.querySelectorAll('[data-unlock]').forEach(function (b) {
+      b.onclick = function () { state.exceptions[b.getAttribute('data-unlock')].confirm = true; renderException(vp); };
+    });
+    vp.querySelectorAll('[data-confirm-no]').forEach(function (b) {
+      b.onclick = function () { state.exceptions[b.getAttribute('data-confirm-no')].confirm = false; renderException(vp); };
+    });
+    vp.querySelectorAll('[data-confirm-yes]').forEach(function (b) {
+      b.onclick = function () {
+        var n = b.getAttribute('data-confirm-yes');
+        state.exceptions[n] = { status: 'active', label: '14:59 pass · 71h 59m lockout', pct: 4, confirm: false };
+        showToast(n + ' unlocked for 15m (72h timer started)');
+        renderAll();
+      };
+    });
+  }
+
+  function renderVacation(vp) {
+    var days = [
+      { idx: 0, label: 'Sat 26', sub: '<48h', locked: true },
+      { idx: 1, label: 'Sun 27', sub: '<48h', locked: true },
+      { idx: 2, label: 'Mon 28', sub: '+48h', locked: false },
+      { idx: 3, label: 'Tue 29', sub: '+72h', locked: false },
+      { idx: 4, label: 'Wed 30', sub: '+96h', locked: false },
+      { idx: 5, label: 'Thu 31', sub: '+120h', locked: false }
+    ];
+    var durs = [
+      { h: 6, label: '6h' },
+      { h: 12, label: '12h' },
+      { h: 24, label: '1d' },
+      { h: 48, label: '2d' },
+      { h: 72, label: '3d' },
+      { h: 120, label: '5d' },
+      { h: 168, label: '7d' }
+    ];
+    function fmtVacDur(h) {
+      if (h >= 24 && h % 24 === 0) {
+        var dCount = h / 24;
+        return dCount === 1 ? '1 day (24h)' : dCount + ' days (' + h + 'h)';
+      }
+      return h + 'h';
+    }
+    var chosenDay = days[state.vacDay] || days[2];
+    var durLabel = fmtVacDur(state.vacHours);
+
+    if (state.vacView === 'book') {
+      vp.innerHTML =
+        '<div class="dp-h">Scheduled Break</div>' +
+        '<div class="dp-sub">Must be booked ≥48h in advance. 7-day gap required between breaks.</div>' +
+        '<div class="mono" style="font-size:10px;color:var(--dp-muted);margin-bottom:6px">START DATE (LEAD-TIME SHIELD)</div>' +
+        '<div class="chip-grid">' +
+          days.map(function (d) {
+            return '<button type="button" class="dp-chip' + (state.vacDay === d.idx && !d.locked ? ' selected' : '') + '" data-day="' + d.idx + '" ' + (d.locked ? 'disabled title="Blocked by 48h advance rule"' : '') + '>' +
+              '<div>' + d.label + '</div><div class="mono" style="font-size:9.5px;opacity:0.75">' + d.sub + '</div>' +
+            '</button>';
+          }).join('') +
+        '</div>' +
+        '<div class="mono" style="font-size:10px;color:var(--dp-muted);margin-bottom:6px">DURATION (MAX 7 DAYS)</div>' +
+        '<div class="chip-grid" style="grid-template-columns:repeat(4,1fr)">' +
+          durs.map(function (d) {
+            return '<button type="button" class="dp-chip mono' + (state.vacHours === d.h ? ' selected' : '') + '" data-hr="' + d.h + '">' + d.label + '</button>';
+          }).join('') +
+        '</div>' +
+        '<div class="dp-alert-box" style="margin-bottom:12px">' +
+          'Selected: <strong>' + chosenDay.label + ' · 10:00</strong> for <span class="mono">' + durLabel + '</span><br>' +
+          '<span style="color:var(--dp-muted)">Can cancel or shorten anytime. Cannot pull earlier.</span>' +
+        '</div>' +
+        '<button type="button" class="dp-btn dp-btn-primary" id="bookVac">Schedule Break</button>';
+
+      vp.querySelectorAll('[data-day]').forEach(function (b) {
+        b.onclick = function () { state.vacDay = Number(b.getAttribute('data-day')); renderVacation(vp); };
+      });
+      vp.querySelectorAll('[data-hr]').forEach(function (b) {
+        b.onclick = function () { state.vacHours = Number(b.getAttribute('data-hr')); renderVacation(vp); };
+      });
+      vp.querySelector('#bookVac').onclick = function () {
+        state.vacView = 'upcoming';
+        showToast('Break scheduled (' + chosenDay.label + ', ' + durLabel + ')');
+        renderAll();
+      };
+    } else {
+      var shortenLabel = state.vacHours > 24 ? '-1d' : '-2h';
+      vp.innerHTML =
+        '<div class="dp-h">Upcoming Break</div>' +
+        '<div class="dp-sub">Booked in advance · enforcement pauses only during window.</div>' +
+        '<div class="dp-card-row" style="border-color:var(--dp-fg)">' +
+          '<div class="dp-badge mono dp-badge-live" style="align-self:flex-start">SCHEDULED</div>' +
+          '<div style="font-size:15px;font-weight:500;margin-top:2px">' + chosenDay.label + ' · 10:00</div>' +
+          '<div class="mono" style="font-size:11.5px;color:var(--dp-muted)">Duration: ' + durLabel + ' · Starts in ~48h</div>' +
+        '</div>' +
+        '<div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">' +
+          '<button type="button" class="dp-btn" id="shortenVac" ' + (state.vacHours <= 2 ? 'disabled' : '') + '>Shorten (' + shortenLabel + ') · Instant</button>' +
+          '<button type="button" class="dp-btn dp-btn-amber" id="cancelVac">Cancel Break · Instant</button>' +
+          '<button type="button" class="dp-btn" disabled>Move Earlier (Blocked &lt;48h)</button>' +
+        '</div>';
+
+      var sh = vp.querySelector('#shortenVac');
+      if (sh) sh.onclick = function () {
+        state.vacHours = state.vacHours > 24 ? Math.max(24, state.vacHours - 24) : Math.max(2, state.vacHours - 2);
+        renderVacation(vp);
+      };
+      vp.querySelector('#cancelVac').onclick = function () {
+        state.vacView = 'book';
+        showToast('Break cancelled immediately');
+        renderAll();
+      };
+    }
+  }
+
+  function renderDigest(vp) {
+    var html =
+      '<div class="dp-inner-tabs">' +
+        '<button type="button" class="dp-inner-tab' + (state.digestTab === 'digest' ? ' active' : '') + '" id="dtDigest">Silent Digest (' + state.digestItems.length + ')</button>' +
+        '<button type="button" class="dp-inner-tab' + (state.digestTab === 'rules' ? ' active' : '') + '" id="dtRules">Rules & 24h Lock</button>' +
+      '</div>';
+
+    if (state.digestTab === 'digest') {
+      var list = state.digestItems.map(function (it) {
+        return '<div class="dp-card-row" style="gap:2px">' +
+          '<div class="dp-flex-between"><span style="font-size:11.5px;font-weight:500">' + it.app + '</span><span class="mono" style="font-size:10px;color:var(--dp-muted)">' + it.time + '</span></div>' +
+          '<div style="font-size:12px;color:var(--dp-muted)">' + it.text + '</div>' +
+        '</div>';
+      }).join('') || '<div class="dp-sub" style="padding:20px 0;text-align:center">Digest empty. No noisy pings.</div>';
+
+      html += list +
+        '<div class="dp-flex-between" style="margin-top:8px">' +
+          '<span class="mono" style="font-size:10px;color:var(--dp-dim)">7-day auto-prune</span>' +
+          '<button type="button" class="dp-link" id="clearDigest">Clear All</button>' +
+        '</div>';
+    } else {
+      html +=
+        (state.pendingRelax
+          ? '<div class="dp-alert-box dp-alert-amber" style="margin-top:0;margin-bottom:10px">' +
+              '<div class="mono" style="font-size:10px;font-weight:600">PENDING RELAXATION · 21H 14M LEFT</div>' +
+              '<div style="margin:4px 0;color:var(--dp-fg)">Base quota: 15m → 30m</div>' +
+              '<button type="button" class="dp-btn dp-btn-amber dp-btn-sm" id="cancelRelax" style="margin-top:4px;width:100%">Cancel Weak-Moment Edit</button>' +
+            '</div>'
+          : '<div class="dp-alert-box" style="margin-top:0;margin-bottom:10px;color:var(--dp-muted)">No pending relaxations. Stricter edits apply in 0s.</div>'
+        ) +
+        '<div class="dp-card-row" style="font-size:11.5px;gap:6px">' +
+          '<div class="dp-flex-between"><span style="color:var(--dp-muted)">Shared base quota</span><span class="mono">15m / day</span></div>' +
+          '<div class="dp-flex-between"><span style="color:var(--dp-muted)">Overtime burst</span><span class="mono">+3m × 3</span></div>' +
+          '<div class="dp-flex-between"><span style="color:var(--dp-muted)">Mandatory cooldown</span><span class="mono">20m</span></div>' +
+          '<div class="dp-flex-between"><span style="color:var(--dp-muted)">Emergency exception</span><span class="mono">15m / 72h</span></div>' +
+          '<div class="dp-flex-between"><span style="color:var(--dp-muted)">Vacation lead time</span><span class="mono">48h min</span></div>' +
+          '<div class="dp-flex-between"><span style="color:var(--dp-muted)">Daily reset</span><span class="mono">04:00 AM</span></div>' +
+        '</div>' +
+        '<div style="display:flex;flex-direction:column;gap:6px">' +
+          '<button type="button" class="dp-btn" id="jumpExc">Open 72h Exceptions →</button>' +
+          '<button type="button" class="dp-btn" id="jumpVac">Schedule 48h+ Break →</button>' +
+        '</div>';
+    }
+
+    vp.innerHTML = html;
+    vp.querySelector('#dtDigest').onclick = function () { state.digestTab = 'digest'; renderAll(); };
+    vp.querySelector('#dtRules').onclick = function () { state.digestTab = 'rules'; renderAll(); };
+    var clr = vp.querySelector('#clearDigest');
+    if (clr) clr.onclick = function () { state.digestItems = []; showToast('Digest cleared'); renderDigest(vp); };
+    var cr = vp.querySelector('#cancelRelax');
+    if (cr) cr.onclick = function () { state.pendingRelax = false; showToast('Cancelled — staying at 15m'); renderAll(); };
+    var je = vp.querySelector('#jumpExc');
+    if (je) je.onclick = function () { setScreen('exception'); };
+    var jv = vp.querySelector('#jumpVac');
+    if (jv) jv.onclick = function () { setScreen('vacation'); };
+  }
+
+  function getSpec(id) {
+    return {
+      home: {
+        title: 'Minimalist Home Screen',
+        route: 'app/index.tsx',
+        native: 'LauncherModule.kt + UsageStatsModule.kt',
+        presets: [
+          { label: 'Normal (<80%)', active: state.homePreset === 'normal', run: function () { state.homePreset = 'normal'; } },
+          { label: 'Warning (80–99%)', active: state.homePreset === 'amber', run: function () { state.homePreset = 'amber'; } },
+          { label: 'Exceeded (≥100%)', active: state.homePreset === 'exceeded', run: function () { state.homePreset = 'exceeded'; } }
+        ],
+        bullets: [
+          '<strong>OLED pitch black (#000000):</strong> zero icons, wallpapers, or red dots.',
+          '<strong>Threshold feedback:</strong> calm monochrome below 80%, Amber at 80–99%, critical banner + optional 5s pause at ≥100%.',
+          '<strong>Curated Favorites:</strong> 5–7 essential text links; Guarded Social apps are blocked from pinning.'
+        ],
+        hint: 'Try tapping "↑ All Apps" or "Guard · 12m →" inside the phone.'
+      },
+      drawer: {
+        title: 'Instant Text App Drawer',
+        route: 'app/drawer.tsx',
+        native: 'FlashList + MMKV Sync Cache',
+        presets: [
+          { label: 'All Apps', active: state.drawerQuery === '', run: function () { state.drawerQuery = ''; } },
+          { label: 'Filter: "ins" (1 match)', active: state.drawerQuery === 'ins', run: function () { state.drawerQuery = 'ins'; } },
+          { label: 'Filter: "work"', active: state.drawerQuery === 'work', run: function () { state.drawerQuery = 'work'; } }
+        ],
+        bullets: [
+          '<strong>Zero-icon bridge:</strong> names & tags cached in MMKV paint on frame 1 with no Base64 bitmaps.',
+          '<strong>Auto-launch on 1 match:</strong> reduces intentional utility opening to typing 2–3 letters.',
+          '<strong>Guarded metadata:</strong> neutral inline pool/cooldown text instead of red badges.'
+        ],
+        hint: 'Tap Instagram to test Mindful Gate, or Facebook to jump into Hard Lock.'
+      },
+      gate: {
+        title: 'Mindful Breathing & Intent Gate',
+        route: 'app/gate.tsx',
+        native: 'dumbphone://gate (AccessibilityService)',
+        presets: [
+          { label: 'Base Entry (5s)', active: state.gateMode === 'base' && state.gateIntent !== 'boredom', run: function () { state.gateMode = 'base'; state.gateIntent = 'message'; state.gateSec = 5; } },
+          { label: 'Overtime +3m (10s)', active: state.gateMode === 'overtime', run: function () { state.gateMode = 'overtime'; state.gateIntent = 'work'; state.gateSec = 10; } },
+          { label: 'Boredom Selected', active: state.gateIntent === 'boredom', run: function () { state.gateIntent = 'boredom'; } }
+        ],
+        bullets: [
+          '<strong>Interrupts autopilot:</strong> calm breathing pause before any guarded social session starts.',
+          '<strong>Friction flip:</strong> choosing <em>Boredom / habit</em> flips the solid primary button to <em>Close & Return Home</em>.',
+          '<strong>Tabular countdown:</strong> live ticking stops horizontal jitter.'
+        ],
+        hint: 'Wait for the countdown to reach OK, then tap Enter to see the floating pill.'
+      },
+      pill: {
+        title: 'In-App Floating Micro-Timer Pill',
+        route: 'Native Overlay',
+        native: 'FloatingTimerOverlay.kt + Shorts Node Watcher',
+        presets: [
+          { label: 'Normal (02:41)', active: state.pillMode === 'normal', run: function () { state.pillMode = 'normal'; state.pillSec = 161; } },
+          { label: 'Low (<60s Amber)', active: state.pillMode === 'amber', run: function () { state.pillMode = 'amber'; state.pillSec = 48; } },
+          { label: 'Final 15s (Red)', active: state.pillMode === 'red', run: function () { state.pillMode = 'red'; state.pillSec = 12; } },
+          { label: 'Shorts Blocked Toast', active: state.pillMode === 'shorts', run: function () { state.pillMode = 'shorts'; } }
+        ],
+        bullets: [
+          '<strong>Kills time blindness:</strong> tiny monochrome countdown stays visible while scrolling.',
+          '<strong>Zero JS dependency:</strong> drawn via Android WindowManager with FLAG_NOT_FOCUSABLE.',
+          '<strong>Shorts/Reels blocker:</strong> sends GLOBAL_ACTION_BACK while keeping long-form YouTube usable.'
+        ],
+        hint: 'Tap "Simulate 00:00 →" inside the phone to trigger Hard Close.'
+      },
+      lock: {
+        title: 'Hard Lock, 20m Cooldown & +3m Burst',
+        route: 'app/lock.tsx',
+        native: 'GuardAccessibilityService.kt (GLOBAL_ACTION_HOME)',
+        presets: [
+          { label: '20:00 Cooldown', active: state.lockMode === 'cooldown', run: function () { state.lockMode = 'cooldown'; state.cooldownSec = 1182; } },
+          { label: 'Overtime +3m Ready', active: state.lockMode === 'overtime', run: function () { state.lockMode = 'overtime'; } },
+          { label: 'Daily 3/3 Exhausted', active: state.lockMode === 'exhausted', run: function () { state.lockMode = 'exhausted'; } }
+        ],
+        bullets: [
+          '<strong>Zero-grace cutoff:</strong> instant GLOBAL_ACTION_HOME + fullscreen Lock Interceptor at 00:00.',
+          '<strong>Shared cooldown:</strong> switching to another social app cannot dodge the 20m timer.',
+          '<strong>Micro-burst loop:</strong> each +3m extension re-triggers a fresh 20m lock immediately after.'
+        ],
+        hint: 'Switch to "Overtime +3m Ready" and tap Request +3m to see the 10s gate.'
+      },
+      exception: {
+        title: 'Per-App 72h Emergency Exception',
+        route: 'app/hub/exceptions.tsx',
+        native: 'SharedPreferences + MonotonicClockGuard.kt',
+        presets: [
+          { label: 'Default Status', active: state.exceptions.Instagram.status === 'ready', run: function () {
+            state.exceptions.Instagram = { status: 'ready', label: 'Available', pct: 0, confirm: false };
+            state.exceptions.X = { status: 'ready', label: 'Available', pct: 0, confirm: false };
+          } },
+          { label: 'Reset All Locks', active: state.exceptions.Facebook.status === 'ready', run: function () {
+            ['Instagram','Facebook','X','TikTok'].forEach(function (k) {
+              state.exceptions[k] = { status: 'ready', label: 'Available', pct: 0, confirm: false };
+            });
+          } }
+        ],
+        bullets: [
+          '<strong>Isolated unlock:</strong> grants 15m only for the chosen packageName; sibling apps stay locked.',
+          '<strong>Strict 72h rolling timer:</strong> uses MonotonicClockGuard so changing phone date cannot reset it.',
+          '<strong>No silent taps:</strong> requires a quick urgent-reason confirmation first.'
+        ],
+        hint: 'Click "Unlock 15m" on Instagram to test the single-app confirmation flow.'
+      },
+      vacation: {
+        title: 'Advance Vacation / Scheduled Break',
+        route: 'app/hub/vacation.tsx',
+        native: 'MonotonicClockGuard.kt + SharedPreferences',
+        presets: [
+          { label: 'Booking View', active: state.vacView === 'book', run: function () { state.vacView = 'book'; } },
+          { label: 'Active Upcoming Pass', active: state.vacView === 'upcoming', run: function () { state.vacView = 'upcoming'; } }
+        ],
+        bullets: [
+          '<strong>48h+ lead-time shield:</strong> today and tomorrow are disabled so breaks cannot be impulsive.',
+          '<strong>Asymmetric edits:</strong> cancel or shorten instantly; moving start time earlier is blocked.',
+          '<strong>7-day gap:</strong> prevents pre-booking consecutive weekends in one weak moment.'
+        ],
+        hint: 'Select a valid date (+48h) and tap Schedule Break to inspect management actions.'
+      },
+      digest: {
+        title: 'Silent Digest & 24h Commitment Lock',
+        route: 'app/hub/digest.tsx & settings.tsx',
+        native: 'NotificationShieldService.kt + SQLite',
+        presets: [
+          { label: 'Silent Digest', active: state.digestTab === 'digest', run: function () { state.digestTab = 'digest'; } },
+          { label: 'Rules & 24h Lock', active: state.digestTab === 'rules', run: function () { state.digestTab = 'rules'; } }
+        ],
+        bullets: [
+          '<strong>Quiet batched inbox:</strong> intercepts guarded social pings and stores plain text locally.',
+          '<strong>Asymmetric rules:</strong> tightening takes 0s; loosening enters a 24h PENDING RELAXATION queue.',
+          '<strong>1-tap cancel:</strong> revoke any weak-moment edit before the 24h timer finishes.'
+        ],
+        hint: 'Switch to "Rules & 24h Lock" and test cancelling the pending relaxation.'
+      }
+    }[id];
+  }
+
+  function renderInspector() {
+    var spec = getSpec(state.screen);
+    var panel = document.getElementById('inspectorPanel');
+    panel.innerHTML =
+      '<div class="insp-head">' +
+        '<h2 class="insp-title">' + spec.title + '</h2>' +
+        '<div class="insp-meta">' +
+          '<span class="meta-pill mono">' + spec.route + '</span>' +
+          '<span class="meta-pill">' + spec.native + '</span>' +
+        '</div>' +
+      '</div>' +
+      '<div>' +
+        '<div class="insp-section-label">Preview States</div>' +
+        '<div class="preset-row" id="presetWrap"></div>' +
+      '</div>' +
+      '<div>' +
+        '<div class="insp-section-label">Design & Anti-Brain-Rot Logic</div>' +
+        '<ul class="insp-list">' + spec.bullets.map(function (b) { return '<li>' + b + '</li>'; }).join('') + '</ul>' +
+      '</div>' +
+      '<div class="status-strip">' +
+        '<div class="stat-cell"><div class="stat-k">Shared Pool</div><div class="stat-v mono">' + fmtMMSS(state.poolSec) + ' / 15:00</div></div>' +
+        '<div class="stat-cell"><div class="stat-k">Overtime Left</div><div class="stat-v mono">' + state.burstsLeft + ' / 3 (+3m)</div></div>' +
+        '<div class="stat-cell"><div class="stat-k">Cooldown Rule</div><div class="stat-v mono">20m hard lock</div></div>' +
+        '<div class="stat-cell"><div class="stat-k">Reset Boundary</div><div class="stat-v mono">04:00 AM</div></div>' +
+      '</div>' +
+      '<div class="flow-hint">' + spec.hint + ' · Tap the bottom phone bar anytime to return Home.</div>';
+
+    var pw = panel.querySelector('#presetWrap');
+    spec.presets.forEach(function (p) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'preset-btn' + (p.active ? ' active' : '');
+      btn.textContent = p.label;
+      btn.onclick = function () { p.run(); renderAll(); };
+      pw.appendChild(btn);
+    });
+  }
+
+  function renderAll() {
+    document.getElementById('phoneDevice').setAttribute('data-surface', state.surface);
+    document.querySelectorAll('[data-surface-btn]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-surface-btn') === state.surface);
+    });
+    renderTabs();
+    var vp = document.getElementById('phoneViewport');
+    if (state.screen === 'home') renderHome(vp);
+    else if (state.screen === 'drawer') renderDrawer(vp);
+    else if (state.screen === 'gate') renderGate(vp);
+    else if (state.screen === 'pill') renderPill(vp);
+    else if (state.screen === 'lock') renderLock(vp);
+    else if (state.screen === 'exception') renderException(vp);
+    else if (state.screen === 'vacation') renderVacation(vp);
+    else if (state.screen === 'digest') renderDigest(vp);
+    renderInspector();
+  }
+
+  document.querySelectorAll('[data-surface-btn]').forEach(function (b) {
+    b.onclick = function () { state.surface = b.getAttribute('data-surface-btn'); renderAll(); };
+  });
+  document.getElementById('homeBarBtn').onclick = function () { setScreen('home'); };
+
+  setInterval(function () {
+    if (state.screen === 'gate' && state.gateSec > 0) {
+      state.gateSec -= 1;
+      renderGate(document.getElementById('phoneViewport'));
+    } else if (state.screen === 'pill' && state.pillMode !== 'shorts' && state.pillSec > 0) {
+      state.pillSec -= 1;
+      var pc = document.getElementById('pillClock');
+      if (pc) {
+        var display = state.pillMode === 'amber' ? Math.min(state.pillSec, 48) : (state.pillMode === 'red' ? Math.min(state.pillSec, 12) : state.pillSec);
+        pc.textContent = fmtMMSS(display);
+      }
+    } else if (state.screen === 'lock' && state.lockMode === 'cooldown' && state.cooldownSec > 0) {
+      state.cooldownSec -= 1;
+      var ch = document.getElementById('cdHero');
+      if (ch) ch.textContent = fmtMMSS(state.cooldownSec);
+    }
+  }, 1000);
+
+  renderAll();
+})();
+</script>
+</body>
+</html>
