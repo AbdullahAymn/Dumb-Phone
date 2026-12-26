@@ -25,10 +25,18 @@ class FloatingTimerOverlay(private val context: Context) {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var pillView: TextView? = null
   private var params: WindowManager.LayoutParams? = null
+  @Volatile private var pendingShow: Boolean = false
+
+  fun isShowing(): Boolean {
+    if (pendingShow) return true
+    val view = pillView ?: return false
+    return view.isAttachedToWindow
+  }
 
   fun showOrUpdate(remainingSeconds: Int) {
     if (!Settings.canDrawOverlays(context) || windowManager == null) return
 
+    pendingShow = true
     mainHandler.post {
       try {
         val text = formatMMSS(remainingSeconds)
@@ -36,6 +44,10 @@ class FloatingTimerOverlay(private val context: Context) {
           remainingSeconds <= 15 -> Color.parseColor("#EF4444")
           remainingSeconds <= 60 -> Color.parseColor("#F59E0B")
           else -> Color.parseColor("#F5F5F5")
+        }
+
+        if (pillView != null && pillView?.isAttachedToWindow == false) {
+          hideInternal()
         }
 
         if (pillView == null) {
@@ -76,6 +88,7 @@ class FloatingTimerOverlay(private val context: Context) {
           setTextColor(borderColor)
           background = buildPillBg(borderColor)
         }
+        pendingShow = false
       } catch (_: Exception) {
         // Defensive guard against BadTokenException during rotation/shutdown
         hideInternal()
@@ -84,10 +97,12 @@ class FloatingTimerOverlay(private val context: Context) {
   }
 
   fun hide() {
+    pendingShow = false
     mainHandler.post { hideInternal() }
   }
 
   private fun hideInternal() {
+    pendingShow = false
     val view = pillView ?: return
     try {
       windowManager?.removeViewImmediate(view)

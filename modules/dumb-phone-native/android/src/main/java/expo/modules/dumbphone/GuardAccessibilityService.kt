@@ -8,8 +8,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -57,10 +59,16 @@ class GuardAccessibilityService : AccessibilityService() {
   private val screenStateReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       when (intent?.action) {
-        Intent.ACTION_SCREEN_OFF -> stopTickerAndHide()
+        Intent.ACTION_SCREEN_OFF -> {
+          GuardPreferences.clearBiometricUnlock(this@GuardAccessibilityService)
+          stopTickerAndHide()
+        }
         Intent.ACTION_USER_PRESENT -> {
-          val pkg = currentGuardedPkg ?: return
-          startTickerIfEligible(pkg, currentTickerIsException)
+          val pkg = currentGuardedPkg ?: resolveActiveForegroundPackage() ?: return
+          val guarded = GuardPreferences.getGuardedPackages(this@GuardAccessibilityService)
+          if (guarded.contains(pkg)) {
+            handleGuardedPackageForeground(pkg)
+          }
         }
       }
     }
@@ -101,15 +109,19 @@ class GuardAccessibilityService : AccessibilityService() {
       return
     }
 
-    // Ignore transient system UI (status bar, volume slider, gesture bar) and soft keyboards so the timer never flickers.
-    if (pkg == "com.android.systemui" || isInputMethodPackage(pkg)) {
+    // Ignore transient system UI (status bar, volume slider, gesture bar, toasts/autofill) and soft keyboards so the timer never flickers.
+    if (pkg == "android" || pkg == "com.android.systemui" || isInputMethodPackage(pkg)) {
       return
     }
 
-    // Other critical system apps (e.g., Phone call screen, Settings) stop the timer cleanly.
+    // Other critical system apps (e.g., Phone call screen, Settings) stop the timer only when actually foreground.
     if (SafetyAllowlist.isCriticalSystemPackage(pkg)) {
       if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-        stopTickerAndHide()
+        val activeFg = resolveActiveForegroundPackage()
+        if (activeFg == pkg) {
+          GuardPreferences.clearBiometricUnlockIfLeft(this, pkg)
+          stopTickerAndHide()
+        }
       }
       return
     }
@@ -126,15 +138,39 @@ class GuardAccessibilityService : AccessibilityService() {
           }
         }
       }
+      // Self-heal floating timer pill if user is actively scrolling inside a guarded app and pill got detached/stopped.
+      val guarded = GuardPreferences.getGuardedPackages(this)
+      if (guarded.contains(pkg) && !GuardPreferences.isVacationActiveNow(this)) {
+        val needsHeal = tickerJob?.isActive != true || currentGuardedPkg != pkg || (::overlay.isInitialized && !overlay.isShowing())
+        if (needsHeal) {
+          val locked = GuardPreferences.getLockedPackages(this)
+          if (!locked.contains(pkg) || GuardPreferences.isBiometricUnlocked(this, pkg)) {
+            handleGuardedPackageForeground(pkg)
+          }
+        }
+      }
       return
     }
 
     if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
 
+    GuardPreferences.clearBiometricUnlockIfLeft(this, pkg)
+
+    // Biometric / Device PIN App Lock enforcement for locked packages (covers recents/notification/shortcut launches too).
+    if (GuardPreferences.getLockedPackages(this).contains(pkg) &&
+      !GuardPreferences.isBiometricUnlocked(this, pkg)
+    ) {
+      stopTickerAndHide()
+      if (circuitBreaker.allowRedirect(System.currentTimeMillis())) {
+        openRoute("unlock", pkg, "biometric")
+      }
+      return
+    }
+
     val guarded = GuardPreferences.getGuardedPackages(this)
     if (!guarded.contains(pkg) || GuardPreferences.isVacationActiveNow(this)) {
-      // Keep the pill alive if a transient dialog/toast fired while a guarded app is still the active root window.
-      val activeRootPkg = rootInActiveWindow?.packageName?.toString()
+      // Keep the pill alive if a transient dialog/toast fired while a guarded app is still the active application window.
+      val activeRootPkg = resolveActiveForegroundPackage()
       if (currentGuardedPkg != null && !GuardPreferences.isVacationActiveNow(this) && activeRootPkg == currentGuardedPkg) {
         return
       }
@@ -142,7 +178,12 @@ class GuardAccessibilityService : AccessibilityService() {
       return
     }
 
+    handleGuardedPackageForeground(pkg)
+  }
+
+  private fun handleGuardedPackageForeground(pkg: String) {
     val clock = MonotonicClockGuard.readAndUpdate(this)
+    GuardPreferences.ensureCurrentDay(this, clock.cumulativeElapsedMs)
 
     // 1. Active single-app 72h Emergency Exception overrides shared cooldown/exhausted locks.
     val excRemaining = GuardPreferences.getActiveExceptionRemaining(this, pkg, clock.cumulativeElapsedMs)
@@ -182,7 +223,11 @@ class GuardAccessibilityService : AccessibilityService() {
       stopTickerAndHide()
       return
     }
-    if (tickerJob?.isActive == true && currentGuardedPkg == pkg && currentTickerIsException == isException) {
+    if (tickerJob?.isActive == true &&
+      currentGuardedPkg == pkg &&
+      currentTickerIsException == isException &&
+      (!::overlay.isInitialized || overlay.isShowing())
+    ) {
       return
     }
 
@@ -192,14 +237,18 @@ class GuardAccessibilityService : AccessibilityService() {
 
     // Render initial pill immediately before the first 1s delay so there is zero flicker.
     val initClock = MonotonicClockGuard.readAndUpdate(this)
+    GuardPreferences.ensureCurrentDay(this, initClock.cumulativeElapsedMs)
     val initialRemaining = if (isException) {
       GuardPreferences.getActiveExceptionRemaining(this, pkg, initClock.cumulativeElapsedMs)
     } else {
       GuardPreferences.getActiveSessionRemaining(this)
     }
-    if (initialRemaining > 0) {
+    if (initialRemaining > 0 && ::overlay.isInitialized) {
       overlay.showOrUpdate(initialRemaining)
     }
+
+    var lastTickElapsedMs = SystemClock.elapsedRealtime()
+    var missingFgTicks = 0
 
     tickerJob = serviceScope.launch {
       while (isActive) {
@@ -208,22 +257,53 @@ class GuardAccessibilityService : AccessibilityService() {
           stopTickerAndHide()
           break
         }
+
+        val guarded = GuardPreferences.getGuardedPackages(this@GuardAccessibilityService)
+        val fg = resolveActiveForegroundPackage()
+        if (fg == null) {
+          missingFgTicks += 1
+          if (missingFgTicks >= 3) {
+            stopTickerAndHide()
+            break
+          }
+          continue
+        }
+        missingFgTicks = 0
+        if (!guarded.contains(fg)) {
+          stopTickerAndHide()
+          break
+        }
+
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val deltaSec = ((nowElapsedMs - lastTickElapsedMs) / 1000L).toInt()
+        if (deltaSec <= 0) continue
+        lastTickElapsedMs += deltaSec * 1000L
+
         val tickClock = MonotonicClockGuard.readAndUpdate(this@GuardAccessibilityService)
         if (isException) {
           val excLeft = GuardPreferences.decrementActiveException(
             this@GuardAccessibilityService,
             pkg,
-            tickClock.cumulativeElapsedMs
+            tickClock.cumulativeElapsedMs,
+            deltaSec
           )
-          overlay.showOrUpdate(excLeft)
+          if (::overlay.isInitialized) {
+            overlay.showOrUpdate(excLeft)
+          }
           if (excLeft <= 0) {
             stopTickerAndHide()
             enforceHardClose(pkg, "cooldown")
             break
           }
         } else {
-          val nextRemaining = GuardPreferences.decrementActiveSession(this@GuardAccessibilityService)
-          overlay.showOrUpdate(nextRemaining)
+          val nextRemaining = GuardPreferences.decrementActiveSession(
+            this@GuardAccessibilityService,
+            deltaSec,
+            tickClock.cumulativeElapsedMs
+          )
+          if (::overlay.isInitialized) {
+            overlay.showOrUpdate(nextRemaining)
+          }
           if (nextRemaining <= 0) {
             val cooldownMs = GuardPreferences.getCooldownDurationMs(this@GuardAccessibilityService)
             GuardPreferences.setCooldownUntilMonoMs(
@@ -237,6 +317,37 @@ class GuardAccessibilityService : AccessibilityService() {
           }
         }
       }
+    }
+  }
+
+  private fun resolveActiveForegroundPackage(): String? {
+    try {
+      val appWindows = windows?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+      if (!appWindows.isNullOrEmpty()) {
+        val sorted = appWindows.sortedWith(
+          compareByDescending<AccessibilityWindowInfo> { it.isActive }
+            .thenByDescending { it.isFocused }
+        )
+        for (w in sorted) {
+          val wp = w.root?.packageName?.toString() ?: continue
+          if (wp == "android" || wp == "com.android.systemui" || isInputMethodPackage(wp)) {
+            continue
+          }
+          return wp
+        }
+      }
+    } catch (_: Exception) {
+      // Fallback to rootInActiveWindow
+    }
+    return try {
+      val rp = rootInActiveWindow?.packageName?.toString()
+      if (rp == null || rp == "android" || rp == "com.android.systemui" || isInputMethodPackage(rp)) {
+        null
+      } else {
+        rp
+      }
+    } catch (_: Exception) {
+      null
     }
   }
 

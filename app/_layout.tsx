@@ -14,8 +14,8 @@ function RootNavigation() {
   const pathname = usePathname();
   const hydrate = useGuardStore((s) => s.hydrate);
   const hydrated = useGuardStore((s) => s.hydrated);
-  const isDefaultHome = useGuardStore((s) => s.permissions.isDefaultHome);
-  const setupPromptDismissedSession = useGuardStore((s) => s.setupPromptDismissedSession);
+  const hasSeenOnboarding = useGuardStore((s) => s.config.hasSeenOnboarding);
+  const markOnboardingSeen = useGuardStore((s) => s.markOnboardingSeen);
   const theme = useGuardStore((s) => s.config.theme);
   const tokens = getThemeTokens(theme);
 
@@ -27,20 +27,25 @@ function RootNavigation() {
     if (
       hydrated &&
       DumbPhoneService.isNativeAvailable() &&
-      !isDefaultHome &&
-      !setupPromptDismissedSession &&
+      !hasSeenOnboarding &&
       pathname === '/'
     ) {
+      void markOnboardingSeen();
       router.replace('/onboarding');
     }
-  }, [hydrated, isDefaultHome, setupPromptDismissedSession, pathname, router]);
+  }, [hydrated, hasSeenOnboarding, pathname, markOnboardingSeen, router]);
 
   useEffect(() => {
     const handleUrl = (url: string | null) => {
       if (!url) return;
       const validated = validateDeepLinkUrl(url);
       if (!validated) return; // OWASP M4: silently drop malformed/injected deep links
-      if (validated.route === 'gate') {
+      if (validated.route === 'unlock') {
+        router.push({
+          pathname: '/unlock',
+          params: { pkg: validated.pkg },
+        });
+      } else if (validated.route === 'gate') {
         router.push({
           pathname: '/gate',
           params: { pkg: validated.pkg, mode: validated.mode ?? 'base' },

@@ -1,10 +1,15 @@
-import { getEffectiveDayKey } from './dayBoundary';
+import { formatDurationShort, formatMMSS, getEffectiveDayKey } from './dayBoundary';
+import { isExceptionActiveForPackage } from './exceptionEngine';
 import { isCriticalSystemPackage } from './safetyAllowlist';
+import { isVacationActiveNow } from './vacationEngine';
 import type {
+  AppUsageEntry,
+  ExceptionRecord,
   GuardQuotaState,
   GuardRulesConfig,
   IntentReason,
   QuotaRuntimeState,
+  VacationBreak,
 } from './types';
 
 export function createInitialRuntimeState(
@@ -300,5 +305,149 @@ export function tickActiveSession(params: {
       },
     },
     hardClosed: false,
+  };
+}
+
+export interface AppRemainingSummary {
+  isGuarded: boolean;
+  isLocked: boolean;
+  usedTodaySeconds: number;
+  remainingText: string;
+  tone: 'normal' | 'amber' | 'critical';
+}
+
+export function getAppRemainingSummary(params: {
+  packageName: string;
+  runtime: QuotaRuntimeState;
+  config: GuardRulesConfig;
+  exceptions: Record<string, ExceptionRecord>;
+  upcomingVacation: VacationBreak | null;
+  appUsageToday: readonly AppUsageEntry[];
+  screenTimeMinutes: number;
+  nowWallMs: number;
+  nowMonoMs: number;
+}): AppRemainingSummary {
+  const {
+    packageName,
+    config,
+    exceptions,
+    upcomingVacation,
+    appUsageToday,
+    screenTimeMinutes,
+    nowWallMs,
+    nowMonoMs,
+  } = params;
+
+  const usageEntry = appUsageToday.find((a) => a.packageName === packageName);
+  const usedTodaySeconds = usageEntry?.usedSeconds ?? 0;
+  const isGuarded = config.guardedPackages.includes(packageName);
+
+  if (isGuarded) {
+    if (isVacationActiveNow(upcomingVacation, nowWallMs)) {
+      return {
+        isGuarded: true,
+        isLocked: false,
+        usedTodaySeconds,
+        remainingText: 'Break active',
+        tone: 'normal',
+      };
+    }
+
+    const excRemaining = isExceptionActiveForPackage(exceptions, packageName, nowMonoMs)
+      ? (exceptions[packageName]?.remainingActiveSeconds ?? 0)
+      : 0;
+    if (excRemaining > 0) {
+      return {
+        isGuarded: true,
+        isLocked: false,
+        usedTodaySeconds,
+        remainingText: `${formatMMSS(excRemaining)} exc left`,
+        tone: excRemaining <= 60 ? 'critical' : 'amber',
+      };
+    }
+
+    const runtime = ensureCurrentDay(params.runtime, config, nowWallMs, nowMonoMs);
+    const cooldownLeft = getCooldownRemainingSeconds(runtime, nowMonoMs);
+    if (cooldownLeft > 0) {
+      return {
+        isGuarded: true,
+        isLocked: true,
+        usedTodaySeconds,
+        remainingText: `Locked · ${formatMMSS(cooldownLeft)}`,
+        tone: 'critical',
+      };
+    }
+
+    if (runtime.activeSession && runtime.activeSession.remainingSeconds > 0) {
+      const rem = runtime.activeSession.remainingSeconds;
+      return {
+        isGuarded: true,
+        isLocked: false,
+        usedTodaySeconds,
+        remainingText: `${formatMMSS(rem)} left`,
+        tone: rem <= 60 ? 'critical' : rem <= 180 ? 'amber' : 'normal',
+      };
+    }
+
+    if (runtime.baseQuotaRemainingSeconds > 0) {
+      const rem = runtime.baseQuotaRemainingSeconds;
+      return {
+        isGuarded: true,
+        isLocked: false,
+        usedTodaySeconds,
+        remainingText: `${formatMMSS(rem)} left`,
+        tone: rem <= 60 ? 'critical' : rem <= 180 ? 'amber' : 'normal',
+      };
+    }
+
+    if (config.overtimeUncapped || runtime.overtimeBurstsUsedToday < config.maxOvertimeBursts) {
+      const burstsLabel = config.overtimeUncapped
+        ? '∞'
+        : `×${Math.max(0, config.maxOvertimeBursts - runtime.overtimeBurstsUsedToday)}`;
+      return {
+        isGuarded: true,
+        isLocked: false,
+        usedTodaySeconds,
+        remainingText: `00:00 · +3m ${burstsLabel}`,
+        tone: 'amber',
+      };
+    }
+
+    return {
+      isGuarded: true,
+      isLocked: true,
+      usedTodaySeconds,
+      remainingText: '00:00 left',
+      tone: 'critical',
+    };
+  }
+
+  const totalFromList = appUsageToday.reduce((sum, a) => sum + a.usedSeconds, 0);
+  const totalScreenSeconds = totalFromList > 0 ? totalFromList : screenTimeMinutes * 60;
+  const dailyGoalSeconds = config.dailyScreenWarningMinutes * 60;
+
+  if (dailyGoalSeconds > 0 && totalScreenSeconds > dailyGoalSeconds) {
+    const overMinutes = Math.ceil((totalScreenSeconds - dailyGoalSeconds) / 60);
+    return {
+      isGuarded: false,
+      isLocked: false,
+      usedTodaySeconds,
+      remainingText: `+${overMinutes}m over`,
+      tone: 'critical',
+    };
+  }
+
+  const leftSeconds = Math.max(0, dailyGoalSeconds - totalScreenSeconds);
+  const leftLabel = formatDurationShort(leftSeconds);
+  const usedLabel = formatDurationShort(usedTodaySeconds);
+  const tone =
+    dailyGoalSeconds > 0 && totalScreenSeconds / dailyGoalSeconds >= 0.8 ? 'amber' : 'normal';
+
+  return {
+    isGuarded: false,
+    isLocked: false,
+    usedTodaySeconds,
+    remainingText: usedTodaySeconds >= 60 ? `${usedLabel} used · ${leftLabel} left` : `${leftLabel} left`,
+    tone,
   };
 }

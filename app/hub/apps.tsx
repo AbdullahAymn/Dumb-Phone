@@ -14,6 +14,7 @@ export default function AppsManagerScreen() {
   const installedApps = useGuardStore((s) => s.installedApps);
   const addGuardedApp = useGuardStore((s) => s.addGuardedApp);
   const requestRemoveGuardedApp = useGuardStore((s) => s.requestRemoveGuardedApp);
+  const toggleLockedApp = useGuardStore((s) => s.toggleLockedApp);
   const toggleHidden = useGuardStore((s) => s.toggleHidden);
   const getDisplayLabel = useGuardStore((s) => s.getDisplayLabel);
   const tokens = getThemeTokens(config.theme);
@@ -35,6 +36,7 @@ export default function AppsManagerScreen() {
         {installedApps.map((app) => {
           const protectedSys = isCriticalSystemPackage(app.packageName);
           const guarded = config.guardedPackages.includes(app.packageName);
+          const locked = config.lockedPackages.includes(app.packageName);
           const hidden = config.hiddenPackages.includes(app.packageName);
           const display = getDisplayLabel(app.packageName, app.label);
 
@@ -52,6 +54,35 @@ export default function AppsManagerScreen() {
                 <Text style={[styles.protTag, { color: tokens.textSecondary }]}>PROTECTED</Text>
               ) : (
                 <View style={styles.actions}>
+                  <Pressable
+                    style={[
+                      styles.btn,
+                      {
+                        borderColor: locked ? tokens.amber : tokens.border,
+                        backgroundColor: locked ? tokens.elevated : 'transparent',
+                      },
+                    ]}
+                    onPress={async () => {
+                      const res = await toggleLockedApp(app.packageName, display);
+                      setFeedback(
+                        res.ok
+                          ? res.locked
+                            ? `${display} locked with Fingerprint / PIN.`
+                            : `Removed lock from ${display}.`
+                          : (res.error ?? 'Authentication failed.')
+                      );
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: locked ? tokens.amber : tokens.textPrimary,
+                        fontSize: 11,
+                        fontFamily: MONO_FONT,
+                      }}
+                    >
+                      {locked ? 'Locked' : 'Lock'}
+                    </Text>
+                  </Pressable>
                   <Pressable
                     style={[
                       styles.btn,

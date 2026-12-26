@@ -72,39 +72,43 @@ object LauncherHelper {
     return results.sortedBy { it.label.lowercase() }
   }
 
-  fun launchApp(context: Context, packageName: String): Boolean {
-    // 1. Standard launch intent
+  fun launchApp(context: Context, packageName: String, profileTag: String? = null): Boolean {
+    // 1. Primary path: LauncherApps across personal & work/private profiles so OEM AppLock
+    //    and UserHandle-scoped security boundaries are strictly honored.
     try {
-      val pm = context.packageManager
-      val intent = pm.getLaunchIntentForPackage(packageName)
-      if (intent != null) {
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        context.startActivity(intent)
-        return true
+      val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+      val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
+      if (launcherApps != null && userManager != null) {
+        val myHandle = Process.myUserHandle()
+        val orderedProfiles = if (profileTag == "work") {
+          userManager.userProfiles.sortedBy { if (it != myHandle) 0 else 1 }
+        } else {
+          userManager.userProfiles.sortedBy { if (it == myHandle) 0 else 1 }
+        }
+        for (handle in orderedProfiles) {
+          val activities = try {
+            launcherApps.getActivityList(packageName, handle)
+          } catch (_: Exception) {
+            emptyList()
+          }
+          val first = activities.firstOrNull()
+          if (first != null) {
+            launcherApps.startMainActivity(first.componentName, handle, null, null)
+            return true
+          }
+        }
       }
     } catch (_: Exception) {
-      // Fall through to LauncherApps multi-profile launch
+      // Fall through to standard launch intent fallback
     }
 
-    // 2. Fallback via LauncherApps across personal & work profiles (handles OEM Notes/System apps)
+    // 2. Fallback: standard PackageManager launch intent
     return try {
-      val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
-        ?: return false
-      val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
-        ?: return false
-      for (handle in userManager.userProfiles) {
-        val activities = try {
-          launcherApps.getActivityList(packageName, handle)
-        } catch (_: Exception) {
-          emptyList()
-        }
-        val first = activities.firstOrNull()
-        if (first != null) {
-          launcherApps.startMainActivity(first.componentName, handle, null, null)
-          return true
-        }
-      }
-      false
+      val pm = context.packageManager
+      val intent = pm.getLaunchIntentForPackage(packageName) ?: return false
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+      context.startActivity(intent)
+      true
     } catch (_: Exception) {
       false
     }

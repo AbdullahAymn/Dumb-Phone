@@ -57,8 +57,10 @@ export function classifyRuleChange<K extends MutableRuleKey>(
       return newValue === true ? 'RELAX' : 'TIGHTEN';
 
     case 'shortsBlockerEnabled':
-    case 'notificationShieldEnabled':
       return newValue === false ? 'RELAX' : 'TIGHTEN';
+
+    case 'notificationShieldEnabled':
+      return 'TIGHTEN';
 
     case 'guardedPackages': {
       const oldSet = new Set(oldValue as string[]);
@@ -172,13 +174,10 @@ export function cancelPendingRelaxation(
  */
 export function computeStateIntegrityTag(snapshot: Omit<GuardPersistedSnapshot, 'integrityTag'>): string {
   const canonical = JSON.stringify({
-    v: 1,
+    v: 2,
     baseQuota: snapshot.config.baseQuotaSeconds,
     cooldown: snapshot.config.cooldownSeconds,
     guarded: [...snapshot.config.guardedPackages].sort(),
-    dayKey: snapshot.runtime.dayKey,
-    cooldownUntil: snapshot.runtime.cooldownUntilMonoMs,
-    bursts: snapshot.runtime.overtimeBurstsUsedToday,
     exceptions: Object.keys(snapshot.exceptions)
       .sort()
       .map((k) => [k, snapshot.exceptions[k]?.activatedAtMonoMs]),

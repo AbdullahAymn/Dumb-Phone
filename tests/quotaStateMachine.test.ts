@@ -5,6 +5,7 @@ import {
   createInitialRuntimeState,
   ensureCurrentDay,
   evaluateSocialAccess,
+  getAppRemainingSummary,
   getGuardQuotaState,
   getOvertimeGateDelaySeconds,
   pauseActiveSession,
@@ -188,5 +189,93 @@ describe('quotaStateMachine', () => {
     expect(getOvertimeGateDelaySeconds({ ...base, overtimeBurstsUsedToday: 1 }, uncapped)).toBe(20);
     expect(getOvertimeGateDelaySeconds({ ...base, overtimeBurstsUsedToday: 2 }, uncapped)).toBe(30);
     expect(getOvertimeGateDelaySeconds({ ...base, overtimeBurstsUsedToday: 9 }, uncapped)).toBe(30);
+  });
+
+  it('formats per-app remaining time summaries for guarded, cooldown, exception, exhausted, and non-guarded apps', () => {
+    const baseRuntime = createInitialRuntimeState(DEFAULT_CONFIG, T0_WALL);
+
+    const guardedBase = getAppRemainingSummary({
+      packageName: IG,
+      runtime: { ...baseRuntime, baseQuotaRemainingSeconds: 615 },
+      config: DEFAULT_CONFIG,
+      exceptions: {},
+      upcomingVacation: null,
+      appUsageToday: [{ packageName: IG, label: 'Instagram', usedSeconds: 285 }],
+      screenTimeMinutes: 30,
+      nowWallMs: T0_WALL,
+      nowMonoMs: T0_MONO,
+    });
+    expect(guardedBase.isGuarded).toBe(true);
+    expect(guardedBase.remainingText).toBe('10:15 left');
+    expect(guardedBase.usedTodaySeconds).toBe(285);
+
+    const excSummary = getAppRemainingSummary({
+      packageName: IG,
+      runtime: { ...baseRuntime, cooldownUntilMonoMs: T0_MONO + 600_000 },
+      config: DEFAULT_CONFIG,
+      exceptions: {
+        [IG]: {
+          packageName: IG,
+          activatedAtMonoMs: T0_MONO,
+          expiresAtWindowMonoMs: T0_MONO + 1_800_000,
+          remainingActiveSeconds: 860,
+          reason: 'Work urgent',
+        },
+      },
+      upcomingVacation: null,
+      appUsageToday: [],
+      screenTimeMinutes: 30,
+      nowWallMs: T0_WALL,
+      nowMonoMs: T0_MONO,
+    });
+    expect(excSummary.remainingText).toBe('14:20 exc left');
+    expect(excSummary.tone).toBe('amber');
+
+    const cooldownSummary = getAppRemainingSummary({
+      packageName: IG,
+      runtime: { ...baseRuntime, cooldownUntilMonoMs: T0_MONO + 600_000 },
+      config: DEFAULT_CONFIG,
+      exceptions: {},
+      upcomingVacation: null,
+      appUsageToday: [],
+      screenTimeMinutes: 30,
+      nowWallMs: T0_WALL,
+      nowMonoMs: T0_MONO,
+    });
+    expect(cooldownSummary.isLocked).toBe(true);
+    expect(cooldownSummary.remainingText).toBe('Locked · 10:00');
+    expect(cooldownSummary.tone).toBe('critical');
+
+    const exhaustedSummary = getAppRemainingSummary({
+      packageName: IG,
+      runtime: {
+        ...baseRuntime,
+        baseQuotaRemainingSeconds: 0,
+        overtimeBurstsUsedToday: DEFAULT_CONFIG.maxOvertimeBursts,
+      },
+      config: DEFAULT_CONFIG,
+      exceptions: {},
+      upcomingVacation: null,
+      appUsageToday: [],
+      screenTimeMinutes: 30,
+      nowWallMs: T0_WALL,
+      nowMonoMs: T0_MONO,
+    });
+    expect(exhaustedSummary.remainingText).toBe('00:00 left');
+    expect(exhaustedSummary.tone).toBe('critical');
+
+    const nonGuardedSummary = getAppRemainingSummary({
+      packageName: 'com.whatsapp',
+      runtime: baseRuntime,
+      config: DEFAULT_CONFIG,
+      exceptions: {},
+      upcomingVacation: null,
+      appUsageToday: [{ packageName: 'com.whatsapp', label: 'WhatsApp', usedSeconds: 1800 }],
+      screenTimeMinutes: 30,
+      nowWallMs: T0_WALL,
+      nowMonoMs: T0_MONO,
+    });
+    expect(nonGuardedSummary.isGuarded).toBe(false);
+    expect(nonGuardedSummary.remainingText).toBe('30m used · 2h 0m left');
   });
 });

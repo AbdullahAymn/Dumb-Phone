@@ -43,6 +43,7 @@ describe('Expo Config Plugin & Guard Store integration', () => {
     const xml: string = plugin.buildAccessibilityServiceXml();
     expect(xml).toContain('android:notificationTimeout="150"');
     expect(xml).toContain('typeWindowStateChanged|typeWindowContentChanged');
+    expect(plugin.REQUIRED_PERMISSIONS.some((p: any) => p.name === 'android.permission.USE_BIOMETRIC')).toBe(true);
   });
 
   beforeEach(async () => {
@@ -50,13 +51,28 @@ describe('Expo Config Plugin & Guard Store integration', () => {
     await useGuardStore.getState().hydrate();
   });
 
-  it('runs full store lifecycle: bans social favorite, queues 24h relaxation, books 7d vacation', async () => {
+  it('runs full store lifecycle: pins guarded app, locks app safely, toggles shield instantly, books 7d vacation', async () => {
     const store = useGuardStore.getState();
-    const favBlocked = await store.toggleFavorite('com.instagram.android');
-    expect(favBlocked.ok).toBe(false);
+    const favAllowed = await store.toggleFavorite('com.instagram.android');
+    expect(favAllowed.ok).toBe(true);
+    expect(useGuardStore.getState().config.favoritePackages).toContain('com.instagram.android');
 
     const protectSys = await store.addGuardedApp('com.android.dialer');
     expect(protectSys.ok).toBe(false);
+
+    const lockSys = await store.toggleLockedApp('com.android.dialer', 'Phone');
+    expect(lockSys.ok).toBe(false);
+
+    const lockSocial = await store.toggleLockedApp('com.instagram.android', 'Instagram');
+    expect(lockSocial.ok).toBe(true);
+    expect(lockSocial.locked).toBe(true);
+    expect(useGuardStore.getState().config.lockedPackages).toContain('com.instagram.android');
+
+    await store.setNotificationShield(false);
+    expect(useGuardStore.getState().config.notificationShieldEnabled).toBe(false);
+    expect(useGuardStore.getState().pendingRelaxations).toHaveLength(0);
+    await store.setNotificationShield(true);
+    expect(useGuardStore.getState().config.notificationShieldEnabled).toBe(true);
 
     const relax = await store.updateRule('baseQuotaSeconds', 1800, 1_000_000);
     expect(relax.appliedImmediately).toBe(false);
@@ -73,6 +89,46 @@ describe('Expo Config Plugin & Guard Store integration', () => {
     const shortened = await useGuardStore.getState().shortenVacation(24);
     expect(shortened.ok).toBe(true);
     expect(useGuardStore.getState().upcomingVacation?.durationHours).toBe(144);
+  });
+
+  it('syncs native runtime decrements during refreshDeviceState and startSessionFromGate (prevents 14:44 reset)', async () => {
+    const current = useGuardStore.getState();
+    const nativeUpdated = {
+      config: current.config,
+      runtime: {
+        ...current.runtime,
+        baseQuotaRemainingSeconds: 615,
+      },
+      exceptions: {},
+      upcomingVacation: null,
+      lastCompletedVacationEndWallMs: null,
+      pendingRelaxations: [],
+      clockAnchor: current.clockAnchor,
+      clockTamperSuspected: false,
+    };
+    const spy = vi
+      .spyOn(DumbPhoneService, 'loadSnapshotJson')
+      .mockResolvedValue(JSON.stringify(nativeUpdated));
+
+    await useGuardStore.getState().refreshDeviceState();
+    expect(useGuardStore.getState().runtime.baseQuotaRemainingSeconds).toBe(615);
+
+    const started = await useGuardStore
+      .getState()
+      .startSessionFromGate('com.instagram.android', 'base', 'message');
+    expect(started.opened).toBe(true);
+    expect(useGuardStore.getState().runtime.activeSession?.remainingSeconds).toBe(615);
+
+    spy.mockRestore();
+  });
+
+  it('persists hasSeenOnboarding across re-hydration so setup prompt runs only once', async () => {
+    expect(useGuardStore.getState().config.hasSeenOnboarding).toBe(false);
+    await useGuardStore.getState().markOnboardingSeen();
+    expect(useGuardStore.getState().config.hasSeenOnboarding).toBe(true);
+
+    await useGuardStore.getState().hydrate();
+    expect(useGuardStore.getState().config.hasSeenOnboarding).toBe(true);
   });
 
   it('aligns JS store monotonic timestamps to native boot-uptime timeline', async () => {

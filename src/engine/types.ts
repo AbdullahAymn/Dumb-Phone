@@ -62,6 +62,9 @@ export interface GuardRulesConfig {
   guardedPackages: string[];
   hiddenPackages: string[];
   favoritePackages: string[];
+  lockedPackages: string[];
+  hasSeenOnboarding: boolean;
+  setupBannerDismissed: boolean;
   renamedApps: Record<string, string>;
 }
 
@@ -154,10 +157,15 @@ export interface PermissionStatus {
 }
 
 export interface ValidatedDeepLink {
-  route: 'gate' | 'lock';
+  route: 'gate' | 'lock' | 'unlock';
   pkg: string;
   mode?: GateMode;
   reason?: LockReason;
+}
+
+export interface BiometricAuthResult {
+  authenticated: boolean;
+  error?: string | null;
 }
 
 export interface AppUsageEntry {

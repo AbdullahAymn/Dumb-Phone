@@ -2,6 +2,7 @@ package expo.modules.dumbphone
 
 import android.content.Context
 import android.provider.Settings
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import org.json.JSONArray
@@ -12,6 +13,10 @@ class DumbPhoneNativeModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("DumbPhoneNative")
+
+    OnActivityResult { _, payload ->
+      BiometricAuthHelper.onActivityResult(ctx, payload.requestCode, payload.resultCode)
+    }
 
     AsyncFunction("getInstalledApps") {
       LauncherHelper.getInstalledApps(ctx).map { app ->
@@ -25,8 +30,16 @@ class DumbPhoneNativeModule : Module() {
       }
     }
 
-    AsyncFunction("launchApp") { packageName: String ->
-      LauncherHelper.launchApp(ctx, packageName)
+    AsyncFunction("launchApp") { packageName: String, profileTag: String? ->
+      LauncherHelper.launchApp(ctx, packageName, profileTag)
+    }
+
+    AsyncFunction("isDeviceSecure") {
+      BiometricAuthHelper.isDeviceSecure(ctx)
+    }
+
+    AsyncFunction("authenticateBiometric") { packageName: String, title: String, subtitle: String, promise: Promise ->
+      BiometricAuthHelper.authenticate(appContext.currentActivity, ctx, packageName, title, subtitle, promise)
     }
 
     AsyncFunction("openDialer") {

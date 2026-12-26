@@ -18,14 +18,18 @@ export function validateDeepLinkUrl(rawUrl: string): ValidatedDeepLink | null {
   if (typeof rawUrl !== 'string' || rawUrl.length === 0 || rawUrl.length > 300) {
     return null;
   }
-  const match = /^dumbphone:\/\/(gate|lock)(?:\?([^#]*))?$/i.exec(rawUrl.trim());
+  const match = /^dumbphone:\/\/(gate|lock|unlock)(?:\?([^#]*))?$/i.exec(rawUrl.trim());
   if (!match) return null;
 
-  const route = match[1]?.toLowerCase() as 'gate' | 'lock';
+  const route = match[1]?.toLowerCase() as 'gate' | 'lock' | 'unlock';
   const query = match[2] ?? '';
   const params = new URLSearchParams(query);
   const pkg = params.get('pkg') ?? '';
   if (!isValidPackageName(pkg)) return null;
+
+  if (route === 'unlock') {
+    return { route: 'unlock', pkg };
+  }
 
   if (route === 'gate') {
     const rawMode = (params.get('mode') ?? 'base').toLowerCase() as GateMode;
@@ -39,10 +43,14 @@ export function validateDeepLinkUrl(rawUrl: string): ValidatedDeepLink | null {
 }
 
 export function validateDeepLinkParams(
-  route: 'gate' | 'lock',
+  route: 'gate' | 'lock' | 'unlock',
   rawParams: { pkg?: unknown; mode?: unknown; reason?: unknown }
 ): ValidatedDeepLink | null {
   if (!isValidPackageName(rawParams.pkg)) return null;
+
+  if (route === 'unlock') {
+    return { route: 'unlock', pkg: rawParams.pkg };
+  }
 
   if (route === 'gate') {
     const rawMode =

@@ -109,8 +109,13 @@ describe('Phone-Safety invariants & OWASP M4/M6 controls', () => {
       pkg: 'com.facebook.katana',
       reason: 'cooldown',
     });
+    expect(validateDeepLinkUrl('dumbphone://unlock?pkg=com.whatsapp')).toEqual({
+      route: 'unlock',
+      pkg: 'com.whatsapp',
+    });
 
     // Reject attacks / malformed inputs
+    expect(validateDeepLinkUrl('dumbphone://unlock?pkg=../../etc/passwd')).toBeNull();
     expect(validateDeepLinkUrl('dumbphone://gate?pkg=../../etc/passwd')).toBeNull();
     expect(validateDeepLinkUrl('dumbphone://gate?pkg=<script>alert(1)</script>')).toBeNull();
     expect(validateDeepLinkUrl('dumbphone://gate?pkg=com.instagram.android&mode=admin')).toBeNull();

@@ -25,7 +25,7 @@ export const MAX_VACATION_FUTURE_DAYS = 90;
 
 export const RELAXATION_DELAY_MS = 24 * 60 * 60 * 1000; // 24 hours
 
-export const MAX_FAVORITES = 7;
+export const MAX_FAVORITES = 12;
 export const MIN_FAVORITES = 5;
 
 export const DIGEST_MAX_ITEMS = 200;
@@ -128,5 +128,8 @@ export const DEFAULT_CONFIG: GuardRulesConfig = {
   guardedPackages: [...DEFAULT_SOCIAL_PACKAGES],
   hiddenPackages: [],
   favoritePackages: [],
+  lockedPackages: [],
+  hasSeenOnboarding: false,
+  setupBannerDismissed: false,
   renamedApps: {},
 };

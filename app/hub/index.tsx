@@ -43,7 +43,7 @@ export default function GuardHubScreen() {
     },
     {
       title: 'Silent Notification Digest',
-      meta: `${digest.length} silenced`,
+      meta: `shield ${config.notificationShieldEnabled ? 'ON' : 'OFF'} · ${digest.length} silenced`,
       route: '/hub/digest',
     },
     {

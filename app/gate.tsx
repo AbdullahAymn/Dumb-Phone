@@ -29,7 +29,12 @@ export default function MindfulGateScreen() {
   const runtime = useGuardStore((s) => s.runtime);
   const installedApps = useGuardStore((s) => s.installedApps);
   const startSessionFromGate = useGuardStore((s) => s.startSessionFromGate);
+  const refreshDeviceState = useGuardStore((s) => s.refreshDeviceState);
   const getDisplayLabel = useGuardStore((s) => s.getDisplayLabel);
+
+  useEffect(() => {
+    void refreshDeviceState();
+  }, [refreshDeviceState]);
 
   const tokens = getThemeTokens(config.theme);
   const mode = validated?.mode ?? 'base';
@@ -94,8 +99,8 @@ export default function MindfulGateScreen() {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const res = await startSessionFromGate(pkg, mode, intent, bypassBoredom);
     if (res.opened) {
-      await DumbPhoneService.launchApp(pkg);
       router.replace('/');
+      await DumbPhoneService.launchApp(pkg, appInfo?.profileTag);
     } else if (res.reason === 'COOLDOWN_ACTIVE') {
       router.replace({ pathname: '/lock', params: { pkg, reason: 'cooldown' } });
     }

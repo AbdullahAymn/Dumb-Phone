@@ -8,6 +8,7 @@ import {
 } from '../engine/safetyAllowlist';
 import type {
   AppUsageEntry,
+  BiometricAuthResult,
   DigestNotification,
   DockIconsInfo,
   InstalledApp,
@@ -87,11 +88,40 @@ export const DumbPhoneService = {
     return [...FALLBACK_APPS].sort((a, b) => a.label.localeCompare(b.label));
   },
 
-  async launchApp(packageName: string): Promise<boolean> {
+  async launchApp(packageName: string, profileTag?: 'personal' | 'work'): Promise<boolean> {
     if (hasNative()) {
-      return DumbPhoneNative!.launchApp(packageName);
+      return DumbPhoneNative!.launchApp(packageName, profileTag ?? null);
     }
     return true;
+  },
+
+  async isDeviceSecure(): Promise<boolean> {
+    if (hasNative()) {
+      try {
+        return await DumbPhoneNative!.isDeviceSecure();
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  },
+
+  async authenticateBiometric(packageName: string, label: string): Promise<BiometricAuthResult> {
+    if (hasNative()) {
+      try {
+        return await DumbPhoneNative!.authenticateBiometric(
+          packageName,
+          `Unlock ${label}`,
+          'Verify with fingerprint, face, or device PIN'
+        );
+      } catch (e) {
+        return {
+          authenticated: false,
+          error: e instanceof Error ? e.message : 'AUTH_ERROR',
+        };
+      }
+    }
+    return { authenticated: true, error: null };
   },
 
   async openDialer(): Promise<boolean> {

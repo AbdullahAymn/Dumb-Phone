@@ -65,9 +65,12 @@ export interface GuardStoreState {
   refreshDeviceState(): Promise<void>;
   completeOnboarding(): void;
   dismissSetupPromptForSession(): void;
+  markOnboardingSeen(): Promise<void>;
+  dismissSetupBanner(): Promise<void>;
   setTheme(theme: ThemeMode): Promise<void>;
   setAutoLaunch(enabled: boolean): Promise<void>;
   setPauseOnDailyLimit(enabled: boolean): Promise<void>;
+  setNotificationShield(enabled: boolean): Promise<void>;
   updateRule<
     K extends
       | 'baseQuotaSeconds'
@@ -94,6 +97,10 @@ export interface GuardStoreState {
   clearFavorites(): Promise<void>;
   toggleHidden(packageName: string): Promise<{ ok: boolean; error?: string }>;
   renameApp(packageName: string, newLabel: string): Promise<void>;
+  toggleLockedApp(
+    packageName: string,
+    appLabel: string
+  ): Promise<{ ok: boolean; locked?: boolean; error?: string }>;
   addGuardedApp(packageName: string): Promise<{ ok: boolean; error?: string }>;
   requestRemoveGuardedApp(packageName: string): Promise<{ appliedImmediately: boolean }>;
   startSessionFromGate(
@@ -169,16 +176,53 @@ function initialSnapshot(): GuardPersistedSnapshot {
 function pruneFavorites(
   favorites: readonly string[],
   apps: readonly InstalledApp[],
-  guarded: readonly string[]
+  hidden: readonly string[]
 ): string[] {
   if (apps.length === 0) return [...favorites];
   const installedSet = new Set(apps.map((a) => a.packageName));
-  const guardedSet = new Set(guarded);
-  return favorites.filter((pkg) => installedSet.has(pkg) && !guardedSet.has(pkg));
+  const hiddenSet = new Set(hidden);
+  return favorites.filter((pkg) => installedSet.has(pkg) && !hiddenSet.has(pkg));
 }
 
-async function persist(state: GuardStoreState): Promise<void> {
-  const snapshot = buildSnapshot(state);
+async function pullNativeRuntimeSnapshot(
+  config: GuardRulesConfig,
+  nowWallMs: number,
+  nowMonoMs: number
+): Promise<{ runtime: QuotaRuntimeState; exceptions: Record<string, ExceptionRecord> } | null> {
+  const raw = await DumbPhoneService.loadSnapshotJson();
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<GuardPersistedSnapshot>;
+    if (!parsed.runtime) return null;
+    return {
+      runtime: ensureCurrentDay(parsed.runtime, config, nowWallMs, nowMonoMs),
+      exceptions: parsed.exceptions ?? {},
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function persist(
+  state: GuardStoreState,
+  options?: { preserveNativeRuntime?: boolean }
+): Promise<void> {
+  let effectiveState = state;
+  if (options?.preserveNativeRuntime) {
+    const latest = await pullNativeRuntimeSnapshot(
+      state.config,
+      Date.now(),
+      state.getNowMonoMs()
+    );
+    if (latest) {
+      effectiveState = {
+        ...state,
+        runtime: latest.runtime,
+        exceptions: latest.exceptions,
+      };
+    }
+  }
+  const snapshot = buildSnapshot(effectiveState);
   await DumbPhoneService.saveSnapshotJson(JSON.stringify(snapshot));
 }
 
@@ -245,16 +289,27 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
           : clockRead.effectiveCumulativeMs;
         const clockOffsetMs = effectiveMono - Date.now();
 
-        const mergedConfig: GuardRulesConfig = { ...DEFAULT_CONFIG, ...parsed.config };
+        const mergedConfig: GuardRulesConfig = {
+          ...DEFAULT_CONFIG,
+          ...parsed.config,
+          lockedPackages: Array.isArray(parsed.config?.lockedPackages)
+            ? parsed.config.lockedPackages
+            : [],
+          hasSeenOnboarding: Boolean(parsed.config?.hasSeenOnboarding),
+          setupBannerDismissed: Boolean(parsed.config?.setupBannerDismissed),
+        };
+        const rawPending = (parsed.pendingRelaxations ?? []).filter(
+          (item) => item.key !== 'notificationShieldEnabled'
+        );
         const promoted = promoteMatureRelaxations(
           mergedConfig,
-          parsed.pendingRelaxations ?? [],
+          rawPending,
           effectiveMono
         );
         const prunedFavorites = pruneFavorites(
           promoted.config.favoritePackages,
           apps,
-          promoted.config.guardedPackages
+          promoted.config.hiddenPackages
         );
         const cleanedConfig: GuardRulesConfig = {
           ...promoted.config,
@@ -351,10 +406,20 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
       DumbPhoneService.getDockIcons(),
     ]);
     const current = get().config;
-    const prunedFavorites = pruneFavorites(current.favoritePackages, apps, current.guardedPackages);
+    const prunedFavorites = pruneFavorites(current.favoritePackages, apps, current.hiddenPackages);
     const favsChanged = prunedFavorites.length !== current.favoritePackages.length;
+    const nextConfig = favsChanged ? { ...current, favoritePackages: prunedFavorites } : current;
+    const clockOffsetMs = clock.cumulativeElapsedMs - Date.now();
+    const latestRuntime = await pullNativeRuntimeSnapshot(
+      nextConfig,
+      clock.wallTimeMs,
+      clock.cumulativeElapsedMs
+    );
+
     set({
-      config: favsChanged ? { ...current, favoritePackages: prunedFavorites } : current,
+      config: nextConfig,
+      runtime: latestRuntime?.runtime ?? get().runtime,
+      exceptions: latestRuntime?.exceptions ?? get().exceptions,
       installedApps: apps,
       permissions: perms,
       digest,
@@ -362,11 +427,11 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
       appUsageToday: usage.apps,
       dockIcons,
       batteryLevel,
-      clockOffsetMs: clock.cumulativeElapsedMs - Date.now(),
+      clockOffsetMs,
       clockTamperSuspected: get().clockTamperSuspected || clock.tamperSuspected,
     });
     if (favsChanged) {
-      await persist(get());
+      await persist(get(), { preserveNativeRuntime: true });
     }
   },
 
@@ -378,19 +443,44 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     set({ setupPromptDismissedSession: true });
   },
 
+  async markOnboardingSeen() {
+    if (get().config.hasSeenOnboarding) return;
+    set((s) => ({
+      onboardingDone: true,
+      config: { ...s.config, hasSeenOnboarding: true },
+    }));
+    await persist(get(), { preserveNativeRuntime: true });
+  },
+
+  async dismissSetupBanner() {
+    set((s) => ({ config: { ...s.config, setupBannerDismissed: true } }));
+    await persist(get(), { preserveNativeRuntime: true });
+  },
+
   async setTheme(theme) {
     set((s) => ({ config: { ...s.config, theme } }));
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
   },
 
   async setAutoLaunch(enabled) {
     set((s) => ({ config: { ...s.config, autoLaunchOnUniqueMatch: enabled } }));
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
   },
 
   async setPauseOnDailyLimit(enabled) {
     set((s) => ({ config: { ...s.config, pauseOnDailyLimitExceeded: enabled } }));
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
+  },
+
+  async setNotificationShield(enabled) {
+    set((s) => ({
+      config: { ...s.config, notificationShieldEnabled: enabled },
+      pendingRelaxations: cancelPendingRelaxation(
+        s.pendingRelaxations,
+        'notificationShieldEnabled'
+      ),
+    }));
+    await persist(get(), { preserveNativeRuntime: true });
   },
 
   async updateRule(key, newValue, nowMonoMs) {
@@ -407,7 +497,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
       config: result.config,
       pendingRelaxations: result.pendingRelaxations,
     });
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
     return { appliedImmediately: result.appliedImmediately, direction: result.direction };
   },
 
@@ -415,7 +505,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     set((s) => ({
       pendingRelaxations: cancelPendingRelaxation(s.pendingRelaxations, key),
     }));
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
   },
 
   async toggleFavorite(packageName) {
@@ -427,19 +517,13 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
           favoritePackages: s.config.favoritePackages.filter((p) => p !== packageName),
         },
       });
-      await persist(get());
+      await persist(get(), { preserveNativeRuntime: true });
       return { ok: true };
-    }
-    if (s.config.guardedPackages.includes(packageName)) {
-      return {
-        ok: false,
-        error: 'Guarded social apps cannot be pinned to Favorites.',
-      };
     }
     if (s.config.favoritePackages.length >= MAX_FAVORITES) {
       return {
         ok: false,
-        error: `Favorites are limited to ${MAX_FAVORITES} essential apps.`,
+        error: `Favorites are limited to ${MAX_FAVORITES} apps on Home Screen.`,
       };
     }
     set({
@@ -448,7 +532,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
         favoritePackages: [...s.config.favoritePackages, packageName],
       },
     });
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
     return { ok: true };
   },
 
@@ -459,7 +543,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
         favoritePackages: s.config.favoritePackages.filter((p) => p !== packageName),
       },
     }));
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
   },
 
   async moveFavorite(packageName, direction) {
@@ -473,12 +557,12 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     favs[idx] = b;
     favs[target] = a;
     set((s) => ({ config: { ...s.config, favoritePackages: favs } }));
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
   },
 
   async clearFavorites() {
     set((s) => ({ config: { ...s.config, favoritePackages: [] } }));
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
   },
 
   async toggleHidden(packageName) {
@@ -490,7 +574,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
           hiddenPackages: s.config.hiddenPackages.filter((p) => p !== packageName),
         },
       });
-      await persist(get());
+      await persist(get(), { preserveNativeRuntime: true });
       return { ok: true };
     }
     try {
@@ -505,7 +589,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
         favoritePackages: s.config.favoritePackages.filter((p) => p !== packageName),
       },
     });
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
     return { ok: true };
   },
 
@@ -520,7 +604,38 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
       }
       return { config: { ...s.config, renamedApps: next } };
     });
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
+  },
+
+  async toggleLockedApp(packageName, appLabel) {
+    if (isCriticalSystemPackage(packageName)) {
+      return { ok: false, error: 'Protected system app cannot be locked.' };
+    }
+    const isSecure = await DumbPhoneService.isDeviceSecure();
+    if (!isSecure) {
+      return {
+        ok: false,
+        error: 'Set up a device PIN, pattern, or fingerprint in Android Settings first.',
+      };
+    }
+    const auth = await DumbPhoneService.authenticateBiometric(packageName, appLabel);
+    if (!auth.authenticated) {
+      return {
+        ok: false,
+        error: auth.error === 'CANCELLED' ? 'Verification cancelled.' : (auth.error ?? 'Authentication failed.'),
+      };
+    }
+    const currentlyLocked = get().config.lockedPackages.includes(packageName);
+    set((s) => ({
+      config: {
+        ...s.config,
+        lockedPackages: currentlyLocked
+          ? s.config.lockedPackages.filter((p) => p !== packageName)
+          : [...s.config.lockedPackages, packageName],
+      },
+    }));
+    await persist(get(), { preserveNativeRuntime: true });
+    return { ok: true, locked: !currentlyLocked };
   },
 
   async addGuardedApp(packageName) {
@@ -533,13 +648,6 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     }
     const nextGuarded = [...s.config.guardedPackages, packageName];
     await get().updateRule('guardedPackages', nextGuarded);
-    set((prev) => ({
-      config: {
-        ...prev.config,
-        favoritePackages: prev.config.favoritePackages.filter((p) => p !== packageName),
-      },
-    }));
-    await persist(get());
     return { ok: true };
   },
 
@@ -558,18 +666,24 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     nowMonoMs
   ) {
     const s = get();
+    const effectiveMono = nowMonoMs ?? s.getNowMonoMs();
+    const latest = await pullNativeRuntimeSnapshot(s.config, nowWallMs, effectiveMono);
+    const freshRuntime = latest?.runtime ?? s.runtime;
     const res = completeGateAndStartSession({
       packageName,
       intent,
       mode,
-      runtime: s.runtime,
+      runtime: freshRuntime,
       config: s.config,
       nowWallMs,
-      nowMonoMs: nowMonoMs ?? s.getNowMonoMs(),
+      nowMonoMs: effectiveMono,
       bypassBoredom,
     });
-    set({ runtime: res.runtime });
-    await persist(get());
+    set({
+      runtime: res.runtime,
+      exceptions: latest?.exceptions ?? s.exceptions,
+    });
+    await persist(get(), { preserveNativeRuntime: false });
     return { opened: res.opened, reason: res.reason };
   },
 
@@ -644,7 +758,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     });
     if (!res.ok) return { ok: false, error: res.error };
     set({ upcomingVacation: res.vacation });
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
     return { ok: true };
   },
 
@@ -657,7 +771,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     });
     if (!res.ok) return { ok: false, error: res.error };
     set({ upcomingVacation: res.vacation });
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
     return { ok: true };
   },
 
@@ -665,7 +779,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     const s = get();
     if (!s.upcomingVacation) return;
     set({ upcomingVacation: cancelVacationBreak(s.upcomingVacation) });
-    await persist(get());
+    await persist(get(), { preserveNativeRuntime: true });
   },
 
   async clearDigest() {

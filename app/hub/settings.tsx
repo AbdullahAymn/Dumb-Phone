@@ -16,6 +16,7 @@ export default function SettingsScreen() {
   const setTheme = useGuardStore((s) => s.setTheme);
   const setAutoLaunch = useGuardStore((s) => s.setAutoLaunch);
   const setPauseOnDailyLimit = useGuardStore((s) => s.setPauseOnDailyLimit);
+  const setNotificationShield = useGuardStore((s) => s.setNotificationShield);
   const updateRule = useGuardStore((s) => s.updateRule);
   const cancelRelaxation = useGuardStore((s) => s.cancelRelaxation);
   const wipeAllData = useGuardStore((s) => s.wipeAllData);
@@ -214,16 +215,19 @@ export default function SettingsScreen() {
 
           <View style={styles.row}>
             <Text style={[styles.rowLabel, { color: tokens.textPrimary }]}>
-              Notification shield
+              Notification shield (instant)
             </Text>
             <Pressable
               style={[styles.chip, { borderColor: tokens.border }]}
-              onPress={() =>
-                void applyWithFeedback(
-                  'Notification shield',
-                  updateRule('notificationShieldEnabled', !config.notificationShieldEnabled)
-                )
-              }
+              onPress={async () => {
+                const next = !config.notificationShieldEnabled;
+                await setNotificationShield(next);
+                setFeedback(
+                  next
+                    ? 'Notification shield turned ON immediately (0s).'
+                    : 'Notification shield turned OFF immediately (0s).'
+                );
+              }}
             >
               <Text style={{ color: tokens.textPrimary, fontFamily: MONO_FONT, fontSize: 11 }}>
                 {config.notificationShieldEnabled ? 'ON' : 'OFF'}

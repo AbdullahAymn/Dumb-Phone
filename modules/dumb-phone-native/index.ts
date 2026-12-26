@@ -52,9 +52,20 @@ export interface NativeDockIcons {
   cameraLabel: string;
 }
 
+export interface NativeBiometricAuthResult {
+  authenticated: boolean;
+  error?: string | null;
+}
+
 export interface DumbPhoneNativeInterface {
   getInstalledApps(): Promise<NativeInstalledApp[]>;
-  launchApp(packageName: string): Promise<boolean>;
+  launchApp(packageName: string, profileTag?: string | null): Promise<boolean>;
+  isDeviceSecure(): Promise<boolean>;
+  authenticateBiometric(
+    packageName: string,
+    title: string,
+    subtitle: string
+  ): Promise<NativeBiometricAuthResult>;
   openDialer(): Promise<boolean>;
   openCamera(): Promise<boolean>;
   getDockIcons(): Promise<NativeDockIcons>;

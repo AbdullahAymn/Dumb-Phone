@@ -83,5 +83,41 @@ describe('commitmentLock & SHA-256 parity', () => {
 
     const tampered = { ...signed, config: { ...signed.config, baseQuotaSeconds: 99999 } };
     expect(verifyStateIntegrityTag(tampered)).toBe(false);
+
+    // Background runtime countdown/cooldown mutations must keep config integrity tag valid
+    const runtimeUpdated = {
+      ...signed,
+      runtime: {
+        ...signed.runtime,
+        baseQuotaRemainingSeconds: 412,
+        cooldownUntilMonoMs: T0 + 1_200_000,
+        overtimeBurstsUsedToday: 1,
+      },
+    };
+    expect(verifyStateIntegrityTag(runtimeUpdated)).toBe(true);
+  });
+
+  it('toggles notificationShieldEnabled ON and OFF immediately (no 24h wait)', () => {
+    const off = applyOrQueueRuleChange({
+      config: DEFAULT_CONFIG,
+      pendingRelaxations: [],
+      key: 'notificationShieldEnabled',
+      newValue: false,
+      nowMonoMs: T0,
+    });
+    expect(off.appliedImmediately).toBe(true);
+    expect(off.config.notificationShieldEnabled).toBe(false);
+    expect(off.pendingRelaxations).toHaveLength(0);
+
+    const on = applyOrQueueRuleChange({
+      config: off.config,
+      pendingRelaxations: [],
+      key: 'notificationShieldEnabled',
+      newValue: true,
+      nowMonoMs: T0 + 1000,
+    });
+    expect(on.appliedImmediately).toBe(true);
+    expect(on.config.notificationShieldEnabled).toBe(true);
+    expect(on.pendingRelaxations).toHaveLength(0);
   });
 });

@@ -23,10 +23,12 @@ export default function OnboardingScreen() {
   const permissions = useGuardStore((s) => s.permissions);
   const refreshDeviceState = useGuardStore((s) => s.refreshDeviceState);
   const completeOnboarding = useGuardStore((s) => s.completeOnboarding);
+  const markOnboardingSeen = useGuardStore((s) => s.markOnboardingSeen);
   const dismissSetupPromptForSession = useGuardStore((s) => s.dismissSetupPromptForSession);
   const tokens = getThemeTokens(config.theme);
 
   useEffect(() => {
+    void markOnboardingSeen();
     void refreshDeviceState();
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
@@ -34,7 +36,7 @@ export default function OnboardingScreen() {
       }
     });
     return () => sub.remove();
-  }, [refreshDeviceState]);
+  }, [markOnboardingSeen, refreshDeviceState]);
 
   const requiredActiveCount = [
     permissions.isDefaultHome,
@@ -120,6 +122,7 @@ export default function OnboardingScreen() {
   ];
 
   const handleOpenHome = () => {
+    void markOnboardingSeen();
     completeOnboarding();
     dismissSetupPromptForSession();
     router.replace('/');

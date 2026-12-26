@@ -1,7 +1,8 @@
 import { useRouter } from 'expo-router';
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ScreenContainer } from '../../src/components/ScreenContainer';
+import { DumbPhoneService } from '../../src/native/DumbPhoneService';
 import { useGuardStore } from '../../src/store/useGuardStore';
 import { MONO_FONT, getThemeTokens } from '../../src/theme/tokens';
 
@@ -12,10 +13,24 @@ function formatTime(ms: number): string {
 
 export default function DigestScreen() {
   const router = useRouter();
+  const [feedback, setFeedback] = useState<string | null>(null);
   const config = useGuardStore((s) => s.config);
+  const permissions = useGuardStore((s) => s.permissions);
   const digest = useGuardStore((s) => s.digest);
+  const setNotificationShield = useGuardStore((s) => s.setNotificationShield);
+  const refreshDeviceState = useGuardStore((s) => s.refreshDeviceState);
   const clearDigest = useGuardStore((s) => s.clearDigest);
   const tokens = getThemeTokens(config.theme);
+
+  const handleToggleShield = async () => {
+    const next = !config.notificationShieldEnabled;
+    await setNotificationShield(next);
+    setFeedback(
+      next
+        ? 'Notification Shield turned ON immediately.'
+        : 'Notification Shield turned OFF immediately. Social notifications will appear normally.'
+    );
+  };
 
   return (
     <ScreenContainer tokens={tokens}>
@@ -27,6 +42,62 @@ export default function DigestScreen() {
         Guarded social pings batched quietly as plain text. Calls, alarms, and OTP codes are never
         blocked.
       </Text>
+
+      <View
+        style={[
+          styles.controlCard,
+          {
+            borderColor: config.notificationShieldEnabled ? tokens.border : tokens.amber,
+            backgroundColor: tokens.elevated,
+          },
+        ]}
+      >
+        <View style={styles.controlRow}>
+          <View style={styles.controlInfo}>
+            <Text style={[styles.controlTitle, { color: tokens.textPrimary }]}>
+              Notification Shield
+            </Text>
+            <Text style={[styles.controlSub, { color: tokens.textSecondary }]}>
+              {config.notificationShieldEnabled
+                ? 'Active — mutes guarded social pings into this digest.'
+                : 'Paused — toggle ON anytime (no 24h wait).'}
+            </Text>
+          </View>
+          <Pressable
+            style={[
+              styles.toggleBtn,
+              {
+                borderColor: config.notificationShieldEnabled ? tokens.textPrimary : tokens.amber,
+                backgroundColor: config.notificationShieldEnabled ? tokens.ctaBg : 'transparent',
+              },
+            ]}
+            onPress={() => void handleToggleShield()}
+          >
+            <Text
+              style={[
+                styles.toggleText,
+                { color: config.notificationShieldEnabled ? tokens.ctaFg : tokens.amber },
+              ]}
+            >
+              {config.notificationShieldEnabled ? 'ON' : 'OFF'}
+            </Text>
+          </Pressable>
+        </View>
+        {!permissions.notificationListenerGranted ? (
+          <Pressable
+            style={[styles.permBtn, { borderColor: tokens.amber }]}
+            onPress={async () => {
+              await DumbPhoneService.openNotificationListenerSettings();
+              await refreshDeviceState();
+            }}
+          >
+            <Text style={[styles.permBtnText, { color: tokens.amber }]}>
+              Enable Notification Access →
+            </Text>
+          </Pressable>
+        ) : null}
+        {feedback ? <Text style={[styles.feedback, { color: tokens.amber }]}>{feedback}</Text> : null}
+      </View>
 
       <ScrollView style={styles.list}>
         {digest.length === 0 ? (
@@ -73,7 +144,17 @@ export default function DigestScreen() {
 const styles = StyleSheet.create({
   back: { fontSize: 13, marginBottom: 14 },
   title: { fontSize: 22, fontWeight: '500' },
-  sub: { fontSize: 12.5, lineHeight: 18, marginTop: 6, marginBottom: 14 },
+  sub: { fontSize: 12.5, lineHeight: 18, marginTop: 6, marginBottom: 12 },
+  controlCard: { borderWidth: 1, padding: 12, marginBottom: 12, gap: 8 },
+  controlRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
+  controlInfo: { flex: 1 },
+  controlTitle: { fontSize: 14, fontWeight: '500' },
+  controlSub: { fontSize: 11.5, lineHeight: 16, marginTop: 2 },
+  toggleBtn: { borderWidth: 1, paddingVertical: 7, paddingHorizontal: 14 },
+  toggleText: { fontFamily: MONO_FONT, fontSize: 11.5, fontWeight: '600' },
+  permBtn: { borderWidth: 1, paddingVertical: 8, alignItems: 'center' },
+  permBtnText: { fontFamily: MONO_FONT, fontSize: 11 },
+  feedback: { fontFamily: MONO_FONT, fontSize: 10.5 },
   list: { flex: 1 },
   empty: { paddingVertical: 30, textAlign: 'center', fontSize: 13 },
   card: { borderWidth: 1, padding: 12, marginBottom: 8, gap: 4 },

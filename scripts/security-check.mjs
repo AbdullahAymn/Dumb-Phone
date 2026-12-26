@@ -95,6 +95,10 @@ check(
   pluginSrc.includes('android:notificationTimeout="150"'),
   'AccessibilityService throttles content events (notificationTimeout=150)'
 );
+check(
+  pluginSrc.includes('android.permission.USE_BIOMETRIC'),
+  'Manifest declares android.permission.USE_BIOMETRIC for App Lock'
+);
 
 // 4. Kotlin Phone-Safety & Privacy Invariants
 const prefsKt = readText(
@@ -143,6 +147,14 @@ const clockKt = readText(
   'modules/dumb-phone-native/android/src/main/java/expo/modules/dumbphone/MonotonicClockGuard.kt'
 );
 check(clockKt.includes('SHA-256'), 'MonotonicClockGuard uses SHA-256 (OWASP M10)');
+
+const biometricKt = readText(
+  'modules/dumb-phone-native/android/src/main/java/expo/modules/dumbphone/BiometricAuthHelper.kt'
+);
+check(
+  biometricKt.includes('BiometricPrompt') && biometricKt.includes('KeyguardManager'),
+  'BiometricAuthHelper uses framework BiometricPrompt with KeyguardManager fallback'
+);
 
 console.log(`OWASP & Phone-Safety Audit: ${passes.length} passed, ${errors.length} failed.`);
 for (const p of passes) console.log(`  [PASS] ${p}`);

@@ -8,6 +8,7 @@ const REQUIRED_PERMISSIONS = [
   { name: 'android.permission.SYSTEM_ALERT_WINDOW' },
   { name: 'android.permission.RECEIVE_BOOT_COMPLETED' },
   { name: 'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS' },
+  { name: 'android.permission.USE_BIOMETRIC' },
 ];
 
 const A11Y_SERVICE_NAME = 'expo.modules.dumbphone.GuardAccessibilityService';

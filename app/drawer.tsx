@@ -1,11 +1,12 @@
+import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppActionMenuModal } from '../src/components/AppActionMenuModal';
 import { ScreenContainer } from '../src/components/ScreenContainer';
 import {
   evaluateSocialAccess,
   formatMMSS,
-  isCriticalSystemPackage,
   isExceptionActiveForPackage,
   isVacationActiveNow,
   type InstalledApp,
@@ -20,7 +21,6 @@ export default function DrawerScreen() {
   const router = useRouter();
   const [query, setQuery] = useState('');
   const [selectedApp, setSelectedApp] = useState<InstalledApp | null>(null);
-  const [renameDraft, setRenameDraft] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const config = useGuardStore((s) => s.config);
@@ -28,9 +28,6 @@ export default function DrawerScreen() {
   const exceptions = useGuardStore((s) => s.exceptions);
   const upcomingVacation = useGuardStore((s) => s.upcomingVacation);
   const installedApps = useGuardStore((s) => s.installedApps);
-  const toggleFavorite = useGuardStore((s) => s.toggleFavorite);
-  const toggleHidden = useGuardStore((s) => s.toggleHidden);
-  const renameApp = useGuardStore((s) => s.renameApp);
   const getDisplayLabel = useGuardStore((s) => s.getDisplayLabel);
   const getNowMonoMs = useGuardStore((s) => s.getNowMonoMs);
 
@@ -54,6 +51,20 @@ export default function DrawerScreen() {
 
   const handleOpenApp = useCallback(
     async (app: InstalledApp) => {
+      const displayLabel = getDisplayLabel(app.packageName, app.label);
+      if (config.lockedPackages.includes(app.packageName)) {
+        Keyboard.dismiss();
+        const auth = await DumbPhoneService.authenticateBiometric(app.packageName, displayLabel);
+        if (!auth.authenticated) {
+          setFeedback(
+            auth.error === 'CANCELLED'
+              ? `Unlock cancelled for ${displayLabel}.`
+              : `Authentication required for ${displayLabel}.`
+          );
+          return;
+        }
+      }
+
       const nowWall = Date.now();
       const nowMono = getNowMonoMs();
       const decision = evaluateSocialAccess({
@@ -95,8 +106,8 @@ export default function DrawerScreen() {
         return;
       }
 
-      await DumbPhoneService.launchApp(app.packageName);
-      setFeedback(`Launched ${getDisplayLabel(app.packageName, app.label)}`);
+      await DumbPhoneService.launchApp(app.packageName, app.profileTag);
+      setFeedback(`Launched ${displayLabel}`);
     },
     [runtime, config, upcomingVacation, exceptions, router, getDisplayLabel, getNowMonoMs]
   );
@@ -117,20 +128,24 @@ export default function DrawerScreen() {
   };
 
   const getRowMeta = (app: InstalledApp): string => {
-    if (app.profileTag === 'work') return '[W]';
+    const tags: string[] = [];
+    if (config.lockedPackages.includes(app.packageName)) tags.push('[LOCK]');
+    if (app.profileTag === 'work') tags.push('[W]');
+    if (config.favoritePackages.includes(app.packageName)) tags.push('HOME');
     if (app.packageName === 'com.google.android.youtube' && config.shortsBlockerEnabled) {
-      return 'shorts blocked';
-    }
-    if (config.guardedPackages.includes(app.packageName)) {
+      tags.push('shorts blocked');
+    } else if (config.guardedPackages.includes(app.packageName)) {
       const nowWall = Date.now();
       const nowMono = getNowMonoMs();
-      if (isVacationActiveNow(upcomingVacation, nowWall)) return 'break pass';
-      if (runtime.cooldownUntilMonoMs !== null && nowMono < runtime.cooldownUntilMonoMs) {
-        return `locked · ${formatMMSS(Math.ceil((runtime.cooldownUntilMonoMs - nowMono) / 1000))}`;
+      if (isVacationActiveNow(upcomingVacation, nowWall)) {
+        tags.push('break pass');
+      } else if (runtime.cooldownUntilMonoMs !== null && nowMono < runtime.cooldownUntilMonoMs) {
+        tags.push(`locked · ${formatMMSS(Math.ceil((runtime.cooldownUntilMonoMs - nowMono) / 1000))}`);
+      } else {
+        tags.push(`${formatMMSS(runtime.baseQuotaRemainingSeconds)} left`);
       }
-      return `${Math.floor(runtime.baseQuotaRemainingSeconds / 60)}m pool`;
     }
-    return '';
+    return tags.join(' · ');
   };
 
   return (
@@ -178,6 +193,7 @@ export default function DrawerScreen() {
       ) : null}
 
       <FlatList
+        keyboardShouldPersistTaps="handled"
         data={visibleApps}
         keyExtractor={(item) => `${item.packageName}-${item.profileTag ?? 'p'}`}
         getItemLayout={(_, index) => ({
@@ -192,11 +208,13 @@ export default function DrawerScreen() {
               style={[styles.row, { borderBottomColor: tokens.border }]}
               onPress={() => void handleOpenApp(item)}
               onLongPress={() => {
+                Keyboard.dismiss();
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                 setSelectedApp(item);
-                setRenameDraft(getDisplayLabel(item.packageName, item.label));
               }}
+              delayLongPress={650}
             >
-              <Text style={[styles.rowLabel, { color: tokens.textPrimary }]}>
+              <Text style={[styles.rowLabel, { color: tokens.textPrimary }]} numberOfLines={1}>
                 {item.displayLabel}
               </Text>
               {meta ? (
@@ -210,91 +228,12 @@ export default function DrawerScreen() {
         }
       />
 
-      {selectedApp ? (
-        <View
-          style={[
-            styles.sheet,
-            { borderColor: tokens.border, backgroundColor: tokens.elevated },
-          ]}
-        >
-          <View style={styles.sheetHead}>
-            <Text style={[styles.sheetTitle, { color: tokens.textPrimary }]}>
-              {selectedApp.label}
-            </Text>
-            <Pressable onPress={() => setSelectedApp(null)}>
-              <Text style={[styles.backText, { color: tokens.textSecondary }]}>Close</Text>
-            </Pressable>
-          </View>
-          <TextInput
-            value={renameDraft}
-            onChangeText={setRenameDraft}
-            placeholder="Neutral label..."
-            placeholderTextColor={tokens.textDisabled}
-            style={[
-              styles.renameInput,
-              { color: tokens.textPrimary, borderColor: tokens.border },
-            ]}
-          />
-          <View style={styles.sheetActions}>
-            <Pressable
-              style={[styles.actionBtn, { borderColor: tokens.border }]}
-              onPress={async () => {
-                await renameApp(selectedApp.packageName, renameDraft);
-                setSelectedApp(null);
-              }}
-            >
-              <Text style={[styles.actionText, { color: tokens.textPrimary }]}>Save Label</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.actionBtn, { borderColor: tokens.border }]}
-              onPress={async () => {
-                const res = await toggleFavorite(selectedApp.packageName);
-                setFeedback(res.ok ? 'Favorites updated.' : (res.error ?? 'Blocked.'));
-                setSelectedApp(null);
-              }}
-            >
-              <Text
-                style={[
-                  styles.actionText,
-                  {
-                    color: config.guardedPackages.includes(selectedApp.packageName)
-                      ? tokens.amber
-                      : tokens.textPrimary,
-                  },
-                ]}
-              >
-                {config.guardedPackages.includes(selectedApp.packageName)
-                  ? 'Pin Blocked'
-                  : config.favoritePackages.includes(selectedApp.packageName)
-                    ? 'Unpin'
-                    : 'Pin Home'}
-              </Text>
-            </Pressable>
-            <Pressable
-              style={[styles.actionBtn, { borderColor: tokens.border }]}
-              disabled={isCriticalSystemPackage(selectedApp.packageName)}
-              onPress={async () => {
-                const res = await toggleHidden(selectedApp.packageName);
-                setFeedback(res.ok ? 'App hidden.' : (res.error ?? 'Protected app.'));
-                setSelectedApp(null);
-              }}
-            >
-              <Text
-                style={[
-                  styles.actionText,
-                  {
-                    color: isCriticalSystemPackage(selectedApp.packageName)
-                      ? tokens.textDisabled
-                      : tokens.textPrimary,
-                  },
-                ]}
-              >
-                {isCriticalSystemPackage(selectedApp.packageName) ? 'Protected' : 'Hide'}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
+      <AppActionMenuModal
+        app={selectedApp}
+        tokens={tokens}
+        onClose={() => setSelectedApp(null)}
+        onFeedback={(msg) => setFeedback(msg)}
+      />
     </ScreenContainer>
   );
 }
@@ -320,14 +259,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  rowLabel: { fontSize: 16 },
-  rowMeta: { fontFamily: MONO_FONT, fontSize: 11 },
+  rowLabel: { fontSize: 16, flex: 1, marginRight: 8 },
+  rowMeta: { fontFamily: MONO_FONT, fontSize: 10.5 },
   empty: { paddingVertical: 24, fontSize: 13 },
-  sheet: { borderWidth: 1, padding: 14, gap: 10, marginTop: 8 },
-  sheetHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  sheetTitle: { fontSize: 15, fontWeight: '500' },
-  renameInput: { borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14 },
-  sheetActions: { flexDirection: 'row', gap: 8 },
-  actionBtn: { flex: 1, borderWidth: 1, paddingVertical: 9, alignItems: 'center' },
-  actionText: { fontSize: 12, fontWeight: '500' },
 });

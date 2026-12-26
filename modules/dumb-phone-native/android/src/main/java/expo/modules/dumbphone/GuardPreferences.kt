@@ -2,8 +2,11 @@ package expo.modules.dumbphone
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Calendar
+import java.util.Locale
 
 /**
  * Private SharedPreferences storage (OWASP M8/M9: Context.MODE_PRIVATE strictly).
@@ -13,11 +16,15 @@ object GuardPreferences {
   private const val PREFS_NAME = "dumb_phone_guard_prefs"
   private const val KEY_SNAPSHOT_JSON = "guard_snapshot_json"
   private const val KEY_DIGEST_JSON = "silent_digest_json"
+  private const val KEY_BIOMETRIC_UNLOCKED_PKG = "biometric_unlocked_pkg"
+  private const val KEY_BIOMETRIC_GRACE_UNTIL_MS = "biometric_grace_until_elapsed_ms"
+  private const val BIOMETRIC_LAUNCH_GRACE_MS = 15_000L
 
   fun prefs(context: Context): SharedPreferences {
     return context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
   }
 
+  @Synchronized
   fun saveSnapshotJson(context: Context, json: String): Boolean {
     return try {
       val parsed = JSONObject(json) // validate JSON before storing
@@ -34,6 +41,106 @@ object GuardPreferences {
 
   fun loadSnapshotJson(context: Context): String? {
     return prefs(context).getString(KEY_SNAPSHOT_JSON, null)
+  }
+
+  fun getLockedPackages(context: Context): Set<String> {
+    val raw = loadSnapshotJson(context) ?: return emptySet()
+    return try {
+      val arr = JSONObject(raw).optJSONObject("config")?.optJSONArray("lockedPackages") ?: return emptySet()
+      buildSet {
+        for (i in 0 until arr.length()) {
+          val pkg = arr.optString(i)
+          if (pkg.isNotBlank() && !SafetyAllowlist.isCriticalSystemPackage(pkg)) {
+            add(pkg)
+          }
+        }
+      }
+    } catch (_: Exception) {
+      emptySet()
+    }
+  }
+
+  fun markBiometricUnlocked(context: Context, pkg: String) {
+    prefs(context).edit()
+      .putString(KEY_BIOMETRIC_UNLOCKED_PKG, pkg)
+      .putLong(KEY_BIOMETRIC_GRACE_UNTIL_MS, SystemClock.elapsedRealtime() + BIOMETRIC_LAUNCH_GRACE_MS)
+      .apply()
+  }
+
+  fun isBiometricUnlocked(context: Context, pkg: String): Boolean {
+    return prefs(context).getString(KEY_BIOMETRIC_UNLOCKED_PKG, null) == pkg
+  }
+
+  fun clearBiometricUnlockIfLeft(context: Context, currentFgPkg: String?) {
+    val p = prefs(context)
+    val unlockedPkg = p.getString(KEY_BIOMETRIC_UNLOCKED_PKG, null) ?: return
+    if (currentFgPkg == unlockedPkg) return
+    val graceUntil = p.getLong(KEY_BIOMETRIC_GRACE_UNTIL_MS, 0L)
+    if (SystemClock.elapsedRealtime() > graceUntil) {
+      clearBiometricUnlock(context)
+    }
+  }
+
+  fun clearBiometricUnlock(context: Context) {
+    prefs(context).edit()
+      .remove(KEY_BIOMETRIC_UNLOCKED_PKG)
+      .remove(KEY_BIOMETRIC_GRACE_UNTIL_MS)
+      .apply()
+  }
+
+  private fun computeEffectiveDayKey(resetHour: Int, nowWallMs: Long = System.currentTimeMillis()): String {
+    val cal = Calendar.getInstance()
+    cal.timeInMillis = nowWallMs
+    if (cal.get(Calendar.HOUR_OF_DAY) < resetHour) {
+      cal.add(Calendar.DAY_OF_YEAR, -1)
+    }
+    return String.format(
+      Locale.US,
+      "%04d-%02d-%02d",
+      cal.get(Calendar.YEAR),
+      cal.get(Calendar.MONTH) + 1,
+      cal.get(Calendar.DAY_OF_MONTH)
+    )
+  }
+
+  private fun ensureCurrentDayOnRoot(root: JSONObject, nowMonoMs: Long): Boolean {
+    val cfg = root.optJSONObject("config") ?: return false
+    val runtime = root.optJSONObject("runtime") ?: return false
+    val resetHour = cfg.optInt("dayResetHour", 4)
+    val effectiveDay = computeEffectiveDayKey(resetHour)
+    var changed = false
+
+    if (!runtime.isNull("cooldownUntilMonoMs")) {
+      val until = runtime.optLong("cooldownUntilMonoMs", 0L)
+      if (until > 0L && nowMonoMs >= until) {
+        runtime.put("cooldownUntilMonoMs", JSONObject.NULL)
+        changed = true
+      }
+    }
+
+    if (runtime.optString("dayKey", "") != effectiveDay) {
+      runtime.put("dayKey", effectiveDay)
+      runtime.put("baseQuotaRemainingSeconds", cfg.optInt("baseQuotaSeconds", 900))
+      runtime.put("overtimeBurstsUsedToday", 0)
+      val active = runtime.optJSONObject("activeSession")
+      if (active != null && active.optString("kind") != "exception") {
+        runtime.put("activeSession", JSONObject.NULL)
+      }
+      changed = true
+    }
+    return changed
+  }
+
+  @Synchronized
+  fun ensureCurrentDay(context: Context, nowMonoMs: Long = MonotonicClockGuard.readAndUpdate(context).cumulativeElapsedMs) {
+    val raw = loadSnapshotJson(context) ?: return
+    try {
+      val root = JSONObject(raw)
+      if (ensureCurrentDayOnRoot(root, nowMonoMs)) {
+        saveSnapshotJson(context, root.toString())
+      }
+    } catch (_: Exception) {
+    }
   }
 
   fun getGuardedPackages(context: Context): Set<String> {
@@ -130,16 +237,24 @@ object GuardPreferences {
     }
   }
 
-  fun decrementActiveException(context: Context, pkg: String, nowMonoMs: Long): Int {
+  @Synchronized
+  fun decrementActiveException(
+    context: Context,
+    pkg: String,
+    nowMonoMs: Long,
+    deltaSeconds: Int = 1
+  ): Int {
     val raw = loadSnapshotJson(context) ?: return 0
     return try {
       val root = JSONObject(raw)
+      ensureCurrentDayOnRoot(root, nowMonoMs)
       val rec = root.optJSONObject("exceptions")?.optJSONObject(pkg) ?: return 0
       val windowEnd = rec.optLong("expiresAtWindowMonoMs", 0L)
+      val step = deltaSeconds.coerceAtLeast(1)
       val next = if (nowMonoMs >= windowEnd) {
         0
       } else {
-        (rec.optInt("remainingActiveSeconds", 0) - 1).coerceAtLeast(0)
+        (rec.optInt("remainingActiveSeconds", 0) - step).coerceAtLeast(0)
       }
       rec.put("remainingActiveSeconds", next)
       saveSnapshotJson(context, root.toString())
@@ -159,6 +274,7 @@ object GuardPreferences {
     }
   }
 
+  @Synchronized
   fun setCooldownUntilMonoMs(context: Context, untilMonoMs: Long, pkg: String) {
     val raw = loadSnapshotJson(context) ?: return
     try {
@@ -185,13 +301,20 @@ object GuardPreferences {
     }
   }
 
-  fun decrementActiveSession(context: Context): Int {
+  @Synchronized
+  fun decrementActiveSession(
+    context: Context,
+    deltaSeconds: Int = 1,
+    nowMonoMs: Long = MonotonicClockGuard.readAndUpdate(context).cumulativeElapsedMs
+  ): Int {
     val raw = loadSnapshotJson(context) ?: return 0
     return try {
       val root = JSONObject(raw)
+      ensureCurrentDayOnRoot(root, nowMonoMs)
       val runtime = root.optJSONObject("runtime") ?: return 0
       val session = runtime.optJSONObject("activeSession") ?: return 0
-      val next = (session.optInt("remainingSeconds", 0) - 1).coerceAtLeast(0)
+      val step = deltaSeconds.coerceAtLeast(1)
+      val next = (session.optInt("remainingSeconds", 0) - step).coerceAtLeast(0)
       session.put("remainingSeconds", next)
       if (session.optString("kind") == "base") {
         runtime.put("baseQuotaRemainingSeconds", next)

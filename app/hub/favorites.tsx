@@ -33,7 +33,6 @@ export default function CustomizeFavoritesScreen() {
   const candidates = useMemo(() => {
     const q = query.trim().toLowerCase();
     return installedApps
-      .filter((app) => !config.guardedPackages.includes(app.packageName))
       .map((app) => ({ ...app, displayLabel: getDisplayLabel(app.packageName, app.label) }))
       .filter((app) => {
         if (!q) return true;
@@ -43,7 +42,7 @@ export default function CustomizeFavoritesScreen() {
         );
       })
       .sort((a, b) => a.displayLabel.localeCompare(b.displayLabel));
-  }, [installedApps, config.guardedPackages, query, getDisplayLabel]);
+  }, [installedApps, query, getDisplayLabel]);
 
   return (
     <ScreenContainer tokens={tokens}>
@@ -52,8 +51,9 @@ export default function CustomizeFavoritesScreen() {
       </Pressable>
       <Text style={[styles.title, { color: tokens.textPrimary }]}>Customize Home Screen</Text>
       <Text style={[styles.sub, { color: tokens.textSecondary }]}>
-        Pin up to {MAX_FAVORITES} essential apps on your Home Screen. Phone and Camera stay fixed in
-        the bottom dock. Social media apps cannot be pinned.
+        Pin up to {MAX_FAVORITES} apps on your Home Screen (including guarded social apps, which
+        show remaining time and still enforce your limits). Phone and Camera stay fixed in the
+        bottom dock.
       </Text>
 
       {feedback ? <Text style={[styles.feedback, { color: tokens.amber }]}>{feedback}</Text> : null}
