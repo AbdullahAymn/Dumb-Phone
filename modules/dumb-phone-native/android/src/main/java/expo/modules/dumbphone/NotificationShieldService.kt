@@ -14,6 +14,7 @@ class NotificationShieldService : NotificationListenerService() {
     if (sbn == null) return
     val pkg = sbn.packageName ?: return
     if (SafetyAllowlist.isCriticalSystemPackage(pkg)) return
+    if (SafetyAllowlist.isSensitiveFinancialPackage(pkg, GuardPreferences.getSensitivePackages(this))) return
     if (!GuardPreferences.isNotificationShieldEnabled(this)) return
     if (GuardPreferences.isVacationActiveNow(this)) return
 

@@ -88,12 +88,22 @@ check(
   'Manifest sets android:usesCleartextTraffic="false" (OWASP M5)'
 );
 check(
-  (pluginSrc.match(/'android:exported': 'false'/g) || []).length >= 3,
+  (pluginSrc.match(/'android:exported': 'false'/g) || []).length >= 4,
   'Services and BootReceiver declare android:exported="false" (OWASP M8)'
 );
 check(
   pluginSrc.includes('android:notificationTimeout="150"'),
   'AccessibilityService throttles content events (notificationTimeout=150)'
+);
+check(
+  pluginSrc.includes('android:packageNames="com.google.android.youtube,com.instagram.android,com.facebook.katana"') &&
+    !pluginSrc.includes('flagRetrieveInteractiveWindows'),
+  'AccessibilityService XML is strictly package-scoped and omits flagRetrieveInteractiveWindows (Banking-Safe)'
+);
+check(
+  pluginSrc.includes('expo.modules.dumbphone.UsageGuardService') &&
+    pluginSrc.includes('FOREGROUND_SERVICE_SPECIAL_USE'),
+  'Manifest registers banking-safe UsageGuardService with FOREGROUND_SERVICE_SPECIAL_USE'
 );
 check(
   pluginSrc.includes('android.permission.USE_BIOMETRIC'),
@@ -154,6 +164,22 @@ const biometricKt = readText(
 check(
   biometricKt.includes('BiometricPrompt') && biometricKt.includes('KeyguardManager'),
   'BiometricAuthHelper uses framework BiometricPrompt with KeyguardManager fallback'
+);
+
+const usageGuardKt = readText(
+  'modules/dumb-phone-native/android/src/main/java/expo/modules/dumbphone/UsageGuardService.kt'
+);
+check(
+  usageGuardKt.includes('RECEIVER_NOT_EXPORTED') && usageGuardKt.includes('isSensitiveFinancialPackage'),
+  'UsageGuardService uses RECEIVER_NOT_EXPORTED and exempts sensitive financial apps'
+);
+
+const safetyKt = readText(
+  'modules/dumb-phone-native/android/src/main/java/expo/modules/dumbphone/SafetyAllowlist.kt'
+);
+check(
+  safetyKt.includes('com.egyptianbanks.instapay'),
+  'SafetyAllowlist permanently exempts InstaPay Egypt (com.egyptianbanks.instapay)'
 );
 
 console.log(`OWASP & Phone-Safety Audit: ${passes.length} passed, ${errors.length} failed.`);

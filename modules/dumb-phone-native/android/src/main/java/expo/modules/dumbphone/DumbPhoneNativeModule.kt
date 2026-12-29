@@ -31,7 +31,7 @@ class DumbPhoneNativeModule : Module() {
     }
 
     AsyncFunction("launchApp") { packageName: String, profileTag: String? ->
-      LauncherHelper.launchApp(ctx, packageName, profileTag)
+      LauncherHelper.launchApp(ctx, packageName, profileTag, appContext.currentActivity)
     }
 
     AsyncFunction("isDeviceSecure") {
@@ -86,6 +86,18 @@ class DumbPhoneNativeModule : Module() {
       LauncherHelper.openNotificationListenerSettings(ctx)
     }
 
+    AsyncFunction("openDeveloperOptionsSettings") {
+      LauncherHelper.openDeveloperOptionsSettings(ctx)
+    }
+
+    AsyncFunction("disableAccessibilityService") {
+      LauncherHelper.disableAccessibilityService(ctx)
+    }
+
+    AsyncFunction("syncGuardServices") {
+      LauncherHelper.syncGuardServices(ctx)
+    }
+
     AsyncFunction("requestIgnoreBatteryOptimizations") {
       LauncherHelper.requestIgnoreBatteryOptimizations(ctx)
     }
@@ -97,7 +109,9 @@ class DumbPhoneNativeModule : Module() {
         "accessibilityEnabled" to LauncherHelper.isAccessibilityServiceEnabled(ctx),
         "overlayGranted" to Settings.canDrawOverlays(ctx),
         "notificationListenerGranted" to LauncherHelper.isNotificationListenerGranted(ctx),
-        "batteryOptimizationIgnored" to LauncherHelper.isBatteryOptimizationIgnored(ctx)
+        "batteryOptimizationIgnored" to LauncherHelper.isBatteryOptimizationIgnored(ctx),
+        "developerOptionsEnabled" to LauncherHelper.isDeveloperOptionsEnabled(ctx),
+        "usbDebuggingEnabled" to LauncherHelper.isUsbDebuggingEnabled(ctx)
       )
     }
 

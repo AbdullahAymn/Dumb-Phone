@@ -1,6 +1,6 @@
 import { formatDurationShort, formatMMSS, getEffectiveDayKey } from './dayBoundary';
 import { isExceptionActiveForPackage } from './exceptionEngine';
-import { isCriticalSystemPackage } from './safetyAllowlist';
+import { isCriticalSystemPackage, isDefaultSensitiveFinancialPackage } from './safetyAllowlist';
 import { isVacationActiveNow } from './vacationEngine';
 import type {
   AppUsageEntry,
@@ -121,7 +121,11 @@ export function evaluateSocialAccess(params: {
   const { packageName, config, nowWallMs, nowMonoMs, isVacationActive, isExceptionActiveForPkg } =
     params;
 
-  if (isCriticalSystemPackage(packageName)) {
+  if (
+    isCriticalSystemPackage(packageName) ||
+    isDefaultSensitiveFinancialPackage(packageName) ||
+    config.sensitivePackages?.includes(packageName)
+  ) {
     return { allowed: true, action: 'ALLOW_UNRESTRICTED' };
   }
   if (!config.guardedPackages.includes(packageName)) {

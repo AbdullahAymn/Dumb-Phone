@@ -143,14 +143,43 @@ object GuardPreferences {
     }
   }
 
+  fun isBankingSafeModeEnabled(context: Context): Boolean {
+    val raw = loadSnapshotJson(context) ?: return true
+    return try {
+      JSONObject(raw).optJSONObject("config")?.optBoolean("bankingSafeMode", true) ?: true
+    } catch (_: Exception) {
+      true
+    }
+  }
+
+  fun getSensitivePackages(context: Context): Set<String> {
+    val out = mutableSetOf<String>()
+    out.addAll(SafetyAllowlist.DEFAULT_SENSITIVE_PACKAGES)
+    val raw = loadSnapshotJson(context) ?: return out
+    return try {
+      val arr = JSONObject(raw).optJSONObject("config")?.optJSONArray("sensitivePackages") ?: return out
+      for (i in 0 until arr.length()) {
+        val pkg = arr.optString(i).trim().lowercase()
+        if (pkg.isNotBlank()) out.add(pkg)
+      }
+      out
+    } catch (_: Exception) {
+      out
+    }
+  }
+
   fun getGuardedPackages(context: Context): Set<String> {
     val raw = loadSnapshotJson(context) ?: return emptySet()
+    val sensitive = getSensitivePackages(context)
     return try {
       val arr = JSONObject(raw).optJSONObject("config")?.optJSONArray("guardedPackages") ?: return emptySet()
       buildSet {
         for (i in 0 until arr.length()) {
           val pkg = arr.optString(i)
-          if (pkg.isNotBlank() && !SafetyAllowlist.isCriticalSystemPackage(pkg)) {
+          if (pkg.isNotBlank() &&
+            !SafetyAllowlist.isCriticalSystemPackage(pkg) &&
+            !SafetyAllowlist.isSensitiveFinancialPackage(pkg, sensitive)
+          ) {
             add(pkg)
           }
         }

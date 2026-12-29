@@ -2,7 +2,7 @@
   "expo": {
     "name": "Dumb-Phone",
     "slug": "dumb-phone",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "splash": {
@@ -16,7 +16,7 @@
     "newArchEnabled": false,
     "android": {
       "package": "com.abdullahaymn.dumbphone",
-      "versionCode": 4,
+      "versionCode": 5,
       "backgroundColor": "#000000",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",

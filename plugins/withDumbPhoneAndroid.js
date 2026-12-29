@@ -9,9 +9,12 @@ const REQUIRED_PERMISSIONS = [
   { name: 'android.permission.RECEIVE_BOOT_COMPLETED' },
   { name: 'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS' },
   { name: 'android.permission.USE_BIOMETRIC' },
+  { name: 'android.permission.FOREGROUND_SERVICE' },
+  { name: 'android.permission.FOREGROUND_SERVICE_SPECIAL_USE' },
 ];
 
 const A11Y_SERVICE_NAME = 'expo.modules.dumbphone.GuardAccessibilityService';
+const USAGE_GUARD_SERVICE_NAME = 'expo.modules.dumbphone.UsageGuardService';
 const NOTIF_SERVICE_NAME = 'expo.modules.dumbphone.NotificationShieldService';
 const BOOT_RECEIVER_NAME = 'expo.modules.dumbphone.BootReceiver';
 
@@ -20,10 +23,11 @@ function buildAccessibilityServiceXml() {
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault|flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:accessibilityFlags="flagDefault|flagReportViewIds"
     android:canRetrieveWindowContent="true"
     android:description="@string/accessibility_service_description"
     android:notificationTimeout="150"
+    android:packageNames="com.google.android.youtube,com.instagram.android,com.facebook.katana"
     android:settingsActivity="com.abdullahaymn.dumbphone.MainActivity" />
 `;
 }
@@ -148,6 +152,24 @@ function applyDumbPhoneManifest(androidManifest) {
           $: {
             'android:name': 'android.accessibilityservice',
             'android:resource': '@xml/accessibility_service_config',
+          },
+        },
+      ],
+    });
+  }
+
+  if (!app.service.some((s) => s && s.$ && s.$['android:name'] === USAGE_GUARD_SERVICE_NAME)) {
+    app.service.push({
+      $: {
+        'android:name': USAGE_GUARD_SERVICE_NAME,
+        'android:exported': 'false',
+        'android:foregroundServiceType': 'specialUse',
+      },
+      property: [
+        {
+          $: {
+            'android:name': 'android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE',
+            'android:value': 'screen_time_quota_enforcement',
           },
         },
       ],

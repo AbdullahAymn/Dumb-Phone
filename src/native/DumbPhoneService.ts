@@ -210,6 +210,35 @@ export const DumbPhoneService = {
     return true;
   },
 
+  async openDeveloperOptionsSettings(): Promise<boolean> {
+    if (hasNative()) {
+      return DumbPhoneNative!.openDeveloperOptionsSettings();
+    }
+    return true;
+  },
+
+  async disableAccessibilityService(): Promise<boolean> {
+    if (hasNative()) {
+      try {
+        return await DumbPhoneNative!.disableAccessibilityService();
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  },
+
+  async syncGuardServices(): Promise<boolean> {
+    if (hasNative()) {
+      try {
+        return await DumbPhoneNative!.syncGuardServices();
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  },
+
   async requestIgnoreBatteryOptimizations(): Promise<boolean> {
     if (hasNative()) {
       return DumbPhoneNative!.requestIgnoreBatteryOptimizations();
@@ -228,10 +257,12 @@ export const DumbPhoneService = {
     return {
       isDefaultHome: false,
       usageStatsGranted: true,
-      accessibilityEnabled: true,
+      accessibilityEnabled: false,
       overlayGranted: true,
       notificationListenerGranted: true,
       batteryOptimizationIgnored: false,
+      developerOptionsEnabled: false,
+      usbDebuggingEnabled: false,
     };
   },
 

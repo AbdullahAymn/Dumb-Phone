@@ -1,0 +1,367 @@
+package expo.modules.dumbphone
+
+import android.app.KeyguardManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import android.view.inputmethod.InputMethodManager
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * Banking-Safe primary background guard engine powered solely by UsageStatsManager.
+ *
+ * Why this exists:
+ * Financial/banking apps (e.g., InstaPay Egypt) crash or show a white screen when any
+ * third-party AccessibilityService is enabled. UsageStatsManager cannot inspect screen
+ * content or inject touches, so enforcing quotas, cooldowns, biometric locks, and the
+ * floating timer here keeps InstaPay and banking apps working smoothly with Accessibility OFF.
+ */
+class UsageGuardService : Service() {
+  companion object {
+    private const val CHANNEL_ID = "dumb_phone_guard_bg"
+    private const val NOTIF_ID = 4109
+    private const val REDIRECT_DEBOUNCE_MS = 2_500L
+
+    fun syncServiceState(context: Context) {
+      if (LauncherHelper.isUsageStatsGranted(context)) {
+        try {
+          val intent = Intent(context, UsageGuardService::class.java)
+          ContextCompat.startForegroundService(context, intent)
+        } catch (_: Exception) {
+          // Android 12+ background launch restrictions; will retry next time app is active
+        }
+      } else {
+        stop(context)
+      }
+    }
+
+    fun stop(context: Context) {
+      try {
+        context.stopService(Intent(context, UsageGuardService::class.java))
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private val circuitBreaker = RedirectCircuitBreaker()
+  private lateinit var overlay: FloatingTimerOverlay
+  private var monitorJob: Job? = null
+  private var currentForegroundPkg: String? = null
+  private var lastQueryMs: Long = 0L
+  private var lastRedirectPkg: String? = null
+  private var lastRedirectAtMs: Long = 0L
+  private var receiverRegistered = false
+
+  private val screenStateReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      when (intent?.action) {
+        Intent.ACTION_SCREEN_OFF -> {
+          GuardPreferences.clearBiometricUnlock(this@UsageGuardService)
+          FloatingTimerOverlayManager.hideImmediately()
+          stopMonitorLoop()
+        }
+        Intent.ACTION_USER_PRESENT -> {
+          startMonitorLoopIfEligible()
+        }
+      }
+    }
+  }
+
+  override fun onCreate() {
+    super.onCreate()
+    overlay = FloatingTimerOverlay(this)
+    promoteToForeground()
+    val filter = IntentFilter().apply {
+      addAction(Intent.ACTION_SCREEN_OFF)
+      addAction(Intent.ACTION_USER_PRESENT)
+    }
+    try {
+      ContextCompat.registerReceiver(
+        this,
+        screenStateReceiver,
+        filter,
+        ContextCompat.RECEIVER_NOT_EXPORTED
+      )
+      receiverRegistered = true
+    } catch (_: Exception) {
+    }
+  }
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    promoteToForeground()
+    if (!LauncherHelper.isUsageStatsGranted(this)) {
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    startMonitorLoopIfEligible()
+    return START_STICKY
+  }
+
+  private fun promoteToForeground() {
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val channel = NotificationChannel(
+          CHANNEL_ID,
+          "Dumb-Phone Quota Monitor",
+          NotificationManager.IMPORTANCE_MIN
+        ).apply {
+          description = "Keeps your social quota running without Accessibility."
+          setShowBadge(false)
+          enableVibration(false)
+          setSound(null, null)
+        }
+        nm?.createNotificationChannel(channel)
+      }
+
+      val iconRes = applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_lock_idle_alarm
+      val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        .setSmallIcon(iconRes)
+        .setContentTitle("Dumb-Phone active")
+        .setContentText("Banking-safe social quota monitoring")
+        .setOngoing(true)
+        .setSilent(true)
+        .setPriority(NotificationCompat.PRIORITY_MIN)
+        .setCategory(NotificationCompat.CATEGORY_SERVICE)
+        .build()
+
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        startForeground(
+          NOTIF_ID,
+          notification,
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        )
+      } else {
+        startForeground(NOTIF_ID, notification)
+      }
+    } catch (_: Exception) {
+      // Defensive: never crash service if OEM restricts foreground notification
+    }
+  }
+
+  private fun startMonitorLoopIfEligible() {
+    if (!isScreenUnlockedAndInteractive() || !LauncherHelper.isUsageStatsGranted(this)) {
+      stopMonitorLoop()
+      return
+    }
+    if (monitorJob?.isActive == true) return
+
+    lastQueryMs = System.currentTimeMillis() - 600_000L
+    var lastTickElapsedMs = SystemClock.elapsedRealtime()
+
+    monitorJob = serviceScope.launch {
+      while (isActive) {
+        if (!isScreenUnlockedAndInteractive() || !LauncherHelper.isUsageStatsGranted(this@UsageGuardService)) {
+          FloatingTimerOverlayManager.hideImmediately()
+          break
+        }
+
+        val fg = pollForegroundPackage()
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val deltaSec = ((nowElapsedMs - lastTickElapsedMs) / 1000L).toInt().coerceAtLeast(1)
+        lastTickElapsedMs = nowElapsedMs
+
+        if (fg != null) {
+          handleForegroundPackage(fg, deltaSec)
+        }
+
+        delay(1000L)
+      }
+    }
+  }
+
+  @Suppress("InlinedApi")
+  private fun pollForegroundPackage(): String? {
+    val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return currentForegroundPkg
+    val nowMs = System.currentTimeMillis()
+    val startMs = (lastQueryMs - 500L).coerceAtLeast(0L)
+    lastQueryMs = nowMs
+
+    return try {
+      val events = usm.queryEvents(startMs, nowMs) ?: return currentForegroundPkg
+      val event = UsageEvents.Event()
+      var latestPkg: String? = null
+      while (events.hasNextEvent()) {
+        events.getNextEvent(event)
+        val pkg = event.packageName ?: continue
+        if (pkg == "android" || pkg == "com.android.systemui" || isInputMethodPackage(pkg)) {
+          continue
+        }
+        val isResume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+        } else {
+          @Suppress("DEPRECATION")
+          event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+        }
+        if (isResume) {
+          latestPkg = pkg
+        }
+      }
+      if (latestPkg != null) {
+        currentForegroundPkg = latestPkg
+      }
+      currentForegroundPkg
+    } catch (_: Exception) {
+      currentForegroundPkg
+    }
+  }
+
+  private fun handleForegroundPackage(pkg: String, deltaSec: Int) {
+    // 1. Always hide overlay and skip interference for Dumb-Phone itself, critical OS apps, and sensitive banking apps.
+    val sensitive = GuardPreferences.getSensitivePackages(this)
+    if (pkg == SafetyAllowlist.SELF_PACKAGE ||
+      SafetyAllowlist.isCriticalSystemPackage(pkg) ||
+      SafetyAllowlist.isSensitiveFinancialPackage(pkg, sensitive)
+    ) {
+      if (pkg != SafetyAllowlist.SELF_PACKAGE) {
+        GuardPreferences.clearBiometricUnlockIfLeft(this, pkg)
+      }
+      overlay.hide()
+      return
+    }
+
+    GuardPreferences.clearBiometricUnlockIfLeft(this, pkg)
+
+    // 2. Enforce optional Biometric / PIN app lock.
+    if (GuardPreferences.getLockedPackages(this).contains(pkg) &&
+      !GuardPreferences.isBiometricUnlocked(this, pkg)
+    ) {
+      overlay.hide()
+      redirectWithDebounce("unlock", pkg, "biometric")
+      return
+    }
+
+    // 3. Skip unguarded apps or active scheduled break.
+    val guarded = GuardPreferences.getGuardedPackages(this)
+    if (!guarded.contains(pkg) || GuardPreferences.isVacationActiveNow(this)) {
+      overlay.hide()
+      return
+    }
+
+    // 4. Enforce quota / cooldown / exception state.
+    val clock = MonotonicClockGuard.readAndUpdate(this)
+    GuardPreferences.ensureCurrentDay(this, clock.cumulativeElapsedMs)
+
+    val excRemaining = GuardPreferences.getActiveExceptionRemaining(this, pkg, clock.cumulativeElapsedMs)
+    if (excRemaining > 0) {
+      val nextExc = GuardPreferences.decrementActiveException(this, pkg, clock.cumulativeElapsedMs, deltaSec)
+      if (nextExc > 0) {
+        overlay.showOrUpdate(nextExc)
+      } else {
+        overlay.hide()
+        redirectWithDebounce("lock", pkg, "cooldown")
+      }
+      return
+    }
+
+    val cooldownUntil = GuardPreferences.getCooldownUntilMonoMs(this)
+    if (cooldownUntil > 0L && clock.cumulativeElapsedMs < cooldownUntil) {
+      overlay.hide()
+      redirectWithDebounce("lock", pkg, "cooldown")
+      return
+    }
+
+    val activeRemaining = GuardPreferences.getActiveSessionRemaining(this)
+    if (activeRemaining > 0) {
+      val nextRemaining = GuardPreferences.decrementActiveSession(this, deltaSec, clock.cumulativeElapsedMs)
+      if (nextRemaining > 0) {
+        overlay.showOrUpdate(nextRemaining)
+      } else {
+        val cooldownMs = GuardPreferences.getCooldownDurationMs(this)
+        GuardPreferences.setCooldownUntilMonoMs(this, clock.cumulativeElapsedMs + cooldownMs, pkg)
+        overlay.hide()
+        redirectWithDebounce("lock", pkg, "cooldown")
+      }
+      return
+    }
+
+    overlay.hide()
+    when {
+      GuardPreferences.isBaseQuotaAvailable(this) -> redirectWithDebounce("gate", pkg, "base")
+      GuardPreferences.canUseOvertime(this) -> redirectWithDebounce("lock", pkg, "cooldown")
+      else -> redirectWithDebounce("lock", pkg, "exhausted")
+    }
+  }
+
+  private fun redirectWithDebounce(route: String, pkg: String, param: String) {
+    val now = System.currentTimeMillis()
+    if (lastRedirectPkg == pkg && now - lastRedirectAtMs < REDIRECT_DEBOUNCE_MS) return
+    if (!circuitBreaker.allowRedirect(now)) return
+    lastRedirectPkg = pkg
+    lastRedirectAtMs = now
+    openRoute(route, pkg, param)
+  }
+
+  private fun openRoute(route: String, pkg: String, param: String) {
+    try {
+      val safePkg = Uri.encode(pkg)
+      val key = if (route == "gate") "mode" else "reason"
+      val uri = Uri.parse("dumbphone://$route?pkg=$safePkg&$key=${Uri.encode(param)}")
+      val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+      }
+      startActivity(intent)
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun isInputMethodPackage(pkg: String): Boolean {
+    return try {
+      val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return false
+      imm.enabledInputMethodList.any { it.packageName == pkg }
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun isScreenUnlockedAndInteractive(): Boolean {
+    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+    val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
+    return pm.isInteractive && !km.isKeyguardLocked
+  }
+
+  private fun stopMonitorLoop() {
+    monitorJob?.cancel()
+    monitorJob = null
+    if (::overlay.isInitialized) {
+      overlay.hide()
+    }
+  }
+
+  override fun onDestroy() {
+    stopMonitorLoop()
+    if (receiverRegistered) {
+      try {
+        unregisterReceiver(screenStateReceiver)
+      } catch (_: Exception) {
+      }
+      receiverRegistered = false
+    }
+    serviceScope.cancel()
+    super.onDestroy()
+  }
+
+  override fun onBind(intent: Intent?): IBinder? = null
+}

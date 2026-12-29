@@ -15,6 +15,8 @@ export interface NativePermissionStatus {
   overlayGranted: boolean;
   notificationListenerGranted: boolean;
   batteryOptimizationIgnored: boolean;
+  developerOptionsEnabled?: boolean;
+  usbDebuggingEnabled?: boolean;
 }
 
 export interface NativeDigestItem {
@@ -77,6 +79,9 @@ export interface DumbPhoneNativeInterface {
   openUsageAccessSettings(): Promise<boolean>;
   openOverlaySettings(): Promise<boolean>;
   openNotificationListenerSettings(): Promise<boolean>;
+  openDeveloperOptionsSettings(): Promise<boolean>;
+  disableAccessibilityService(): Promise<boolean>;
+  syncGuardServices(): Promise<boolean>;
   requestIgnoreBatteryOptimizations(): Promise<boolean>;
   getPermissionStatus(): Promise<NativePermissionStatus>;
   getTodayScreenTimeMinutes(dayResetHour: number): Promise<number>;

@@ -72,12 +72,37 @@ object LauncherHelper {
     return results.sortedBy { it.label.lowercase() }
   }
 
-  fun launchApp(context: Context, packageName: String, profileTag: String? = null): Boolean {
+  fun launchApp(
+    context: Context,
+    packageName: String,
+    profileTag: String? = null,
+    activity: Activity? = null
+  ): Boolean {
+    // Synchronously detach any active overlay pill before starting the target app so banking/payment
+    // apps (e.g., InstaPay) never see an overlay window attached over their splash screen.
+    FloatingTimerOverlayManager.hideImmediately()
+
+    val isSensitive = SafetyAllowlist.isSensitiveFinancialPackage(
+      packageName,
+      GuardPreferences.getSensitivePackages(context)
+    )
+    if ((isSensitive || GuardPreferences.isBankingSafeModeEnabled(context)) &&
+      isAccessibilityServiceEnabled(context)
+    ) {
+      GuardAccessibilityService.disableNow()
+      try {
+        Thread.sleep(150L)
+      } catch (_: Exception) {
+      }
+    }
+
+    val launchCtx: Context = activity ?: context
+
     // 1. Primary path: LauncherApps across personal & work/private profiles so OEM AppLock
     //    and UserHandle-scoped security boundaries are strictly honored.
     try {
-      val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
-      val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
+      val launcherApps = launchCtx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+      val userManager = launchCtx.getSystemService(Context.USER_SERVICE) as? UserManager
       if (launcherApps != null && userManager != null) {
         val myHandle = Process.myUserHandle()
         val orderedProfiles = if (profileTag == "work") {
@@ -104,10 +129,10 @@ object LauncherHelper {
 
     // 2. Fallback: standard PackageManager launch intent
     return try {
-      val pm = context.packageManager
+      val pm = launchCtx.packageManager
       val intent = pm.getLaunchIntentForPackage(packageName) ?: return false
       intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-      context.startActivity(intent)
+      launchCtx.startActivity(intent)
       true
     } catch (_: Exception) {
       false
@@ -269,6 +294,52 @@ object LauncherHelper {
 
   fun openNotificationListenerSettings(context: Context): Boolean {
     return safeStartActivity(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+  }
+
+  fun openDeveloperOptionsSettings(context: Context): Boolean {
+    return safeStartActivity(context, Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) ||
+      openSystemSettings(context)
+  }
+
+  fun disableAccessibilityService(context: Context): Boolean {
+    GuardAccessibilityService.disableNow()
+    try {
+      Thread.sleep(100L)
+    } catch (_: Exception) {
+    }
+    return !isAccessibilityServiceEnabled(context)
+  }
+
+  fun syncGuardServices(context: Context): Boolean {
+    if (GuardPreferences.isBankingSafeModeEnabled(context) && isAccessibilityServiceEnabled(context)) {
+      GuardAccessibilityService.disableNow()
+    }
+    UsageGuardService.syncServiceState(context)
+    return true
+  }
+
+  fun isDeveloperOptionsEnabled(context: Context): Boolean {
+    return try {
+      Settings.Global.getInt(
+        context.contentResolver,
+        Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
+        0
+      ) == 1
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  fun isUsbDebuggingEnabled(context: Context): Boolean {
+    return try {
+      Settings.Global.getInt(
+        context.contentResolver,
+        Settings.Global.ADB_ENABLED,
+        0
+      ) == 1
+    } catch (_: Exception) {
+      false
+    }
   }
 
   fun requestIgnoreBatteryOptimizations(context: Context): Boolean {

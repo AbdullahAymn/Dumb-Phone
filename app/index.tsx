@@ -270,8 +270,56 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
+        {permissions.accessibilityEnabled || permissions.developerOptionsEnabled ? (
+          <View
+            style={[
+              styles.setupBox,
+              {
+                borderColor: tokens.critical,
+                backgroundColor: tokens.elevated,
+              },
+            ]}
+          >
+            <Text style={[styles.setupText, { color: tokens.critical }]}>
+              InstaPay / Banking conflict:{' '}
+              {[
+                permissions.accessibilityEnabled ? 'Accessibility Service is ON' : null,
+                permissions.developerOptionsEnabled ? 'Developer Options is ON' : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+            <View style={styles.setupActions}>
+              {permissions.accessibilityEnabled ? (
+                <Pressable
+                  onPress={async () => {
+                    await DumbPhoneService.disableAccessibilityService();
+                    await refreshDeviceState();
+                  }}
+                  style={[
+                    styles.setupBtn,
+                    { backgroundColor: tokens.ctaBg, borderColor: tokens.ctaBg },
+                  ]}
+                >
+                  <Text style={[styles.setupBtnText, { color: tokens.ctaFg }]}>
+                    Turn Off Accessibility
+                  </Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={() => router.push('/hub/banking')}
+                style={[styles.setupBtn, { borderColor: tokens.critical }]}
+              >
+                <Text style={[styles.setupBtnText, { color: tokens.critical }]}>
+                  Fix for InstaPay / Banks →
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+
         {!config.setupBannerDismissed &&
-        (!permissions.accessibilityEnabled || !permissions.isDefaultHome) ? (
+        (!permissions.isDefaultHome || !permissions.usageStatsGranted) ? (
           <View
             style={[
               styles.setupBox,
@@ -285,7 +333,7 @@ export default function HomeScreen() {
               <Text style={[styles.setupText, { color: tokens.textPrimary }]}>
                 {!permissions.isDefaultHome
                   ? 'Dumb-Phone is not your Default Launcher yet.'
-                  : 'Accessibility guard is disabled.'}
+                  : 'Enable Usage Access to track screen time & social quota.'}
               </Text>
               <Pressable onPress={() => void dismissSetupBanner()} hitSlop={10}>
                 <Text style={{ color: tokens.textSecondary, fontFamily: MONO_FONT, fontSize: 12 }}>
@@ -309,13 +357,28 @@ export default function HomeScreen() {
                     Set Default Home
                   </Text>
                 </Pressable>
-              ) : null}
+              ) : (
+                <Pressable
+                  onPress={async () => {
+                    await DumbPhoneService.openUsageAccessSettings();
+                    await refreshDeviceState();
+                  }}
+                  style={[
+                    styles.setupBtn,
+                    { backgroundColor: tokens.ctaBg, borderColor: tokens.ctaBg },
+                  ]}
+                >
+                  <Text style={[styles.setupBtnText, { color: tokens.ctaFg }]}>
+                    Enable Usage Access
+                  </Text>
+                </Pressable>
+              )}
               <Pressable
                 onPress={() => router.push('/onboarding')}
                 style={[styles.setupBtn, { borderColor: tokens.border }]}
               >
                 <Text style={[styles.setupBtnText, { color: tokens.textSecondary }]}>
-                  Open Required Settings →
+                  Open Setup →
                 </Text>
               </Pressable>
             </View>

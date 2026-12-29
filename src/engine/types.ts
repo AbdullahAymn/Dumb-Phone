@@ -63,6 +63,8 @@ export interface GuardRulesConfig {
   hiddenPackages: string[];
   favoritePackages: string[];
   lockedPackages: string[];
+  bankingSafeMode: boolean;
+  sensitivePackages: string[];
   hasSeenOnboarding: boolean;
   setupBannerDismissed: boolean;
   renamedApps: Record<string, string>;
@@ -154,6 +156,8 @@ export interface PermissionStatus {
   overlayGranted: boolean;
   notificationListenerGranted: boolean;
   batteryOptimizationIgnored: boolean;
+  developerOptionsEnabled?: boolean;
+  usbDebuggingEnabled?: boolean;
 }
 
 export interface ValidatedDeepLink {

@@ -9,14 +9,23 @@ import { MONO_FONT, getThemeTokens } from '../../src/theme/tokens';
 export default function GuardHubScreen() {
   const router = useRouter();
   const config = useGuardStore((s) => s.config);
+  const permissions = useGuardStore((s) => s.permissions);
   const runtime = useGuardStore((s) => s.runtime);
   const digest = useGuardStore((s) => s.digest);
   const pendingRelaxations = useGuardStore((s) => s.pendingRelaxations);
   const upcomingVacation = useGuardStore((s) => s.upcomingVacation);
   const tokens = getThemeTokens(config.theme);
 
+  const bankingConflict = Boolean(
+    permissions.accessibilityEnabled || permissions.developerOptionsEnabled
+  );
   const vacationActive = isVacationActiveNow(upcomingVacation, Date.now());
   const rows: Array<{ title: string; meta: string; route: string }> = [
+    {
+      title: 'InstaPay & Banking Compatibility',
+      meta: bankingConflict ? 'FIX NEEDED ⚠' : 'SAFE ✓',
+      route: '/hub/banking',
+    },
     {
       title: 'Usage & Social Media Details',
       meta: 'used vs left',

@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   CRITICAL_SYSTEM_ALLOWLIST,
+  DEFAULT_CONFIG,
   RedirectCircuitBreaker,
   assertCanGuardOrHide,
+  createInitialRuntimeState,
+  evaluateSocialAccess,
   inspectShortFormNode,
   isCriticalOrOtpNotification,
   isCriticalSystemPackage,
+  isDefaultSensitiveFinancialPackage,
   truncateDigestText,
   validateDeepLinkParams,
   validateDeepLinkUrl,
@@ -96,6 +100,29 @@ describe('Phone-Safety invariants & OWASP M4/M6 controls', () => {
         true
       )
     ).toBe('ALLOW_LONG_FORM');
+  });
+
+  it('permanently exempts InstaPay and sensitive financial apps from guarding and limits', () => {
+    expect(isDefaultSensitiveFinancialPackage('com.egyptianbanks.instapay')).toBe(true);
+    expect(isDefaultSensitiveFinancialPackage('com.example.mobilebanking')).toBe(true);
+    expect(isDefaultSensitiveFinancialPackage('com.instagram.android')).toBe(false);
+    expect(() => assertCanGuardOrHide('com.egyptianbanks.instapay', 'guard')).toThrow(/Phone-Safety/);
+
+    const now = Date.now();
+    const decision = evaluateSocialAccess({
+      packageName: 'com.egyptianbanks.instapay',
+      runtime: createInitialRuntimeState(DEFAULT_CONFIG, now),
+      config: {
+        ...DEFAULT_CONFIG,
+        guardedPackages: [...DEFAULT_CONFIG.guardedPackages, 'com.egyptianbanks.instapay'],
+      },
+      nowWallMs: now,
+      nowMonoMs: now,
+      isVacationActive: false,
+      isExceptionActiveForPkg: false,
+    });
+    expect(decision.allowed).toBe(true);
+    expect(decision.action).toBe('ALLOW_UNRESTRICTED');
   });
 
   it('validates deep links strictly against injection and spoofing (OWASP M4)', () => {

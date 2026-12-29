@@ -72,6 +72,31 @@ export const DEFAULT_SOCIAL_PACKAGES: readonly string[] = Object.freeze([
   'com.pinterest',
 ]);
 
+export const DEFAULT_SENSITIVE_PACKAGES: readonly string[] = Object.freeze([
+  'com.egyptianbanks.instapay',
+  'com.fawry.myfawry',
+  'com.emeint.android.mwallet',
+  'com.vodafone.ana',
+  'com.nbe.alahlymobile',
+  'com.nbe.ahlynet',
+  'com.banquemisr.bm.mobilebanking',
+  'com.banquemisr.bmwallet',
+  'com.cib.cibmobilebanking',
+  'eg.com.cib.smartwallet',
+  'com.qnb.alahli',
+  'com.valu.consumer',
+  'com.telda.app',
+  'com.klivvr.consumer',
+  'com.alexbank.mobilebanking',
+  'com.etisalat.ewallet',
+  'com.orange.cash',
+  'com.te.wewallet',
+  'com.google.android.apps.walletnfcrel',
+  'com.paypal.android.p2pmobile',
+  'com.revolut.revolut',
+  'com.wise.android',
+]);
+
 export const SHORTS_DETECTION_RULES: Record<
   string,
   { viewIds: readonly string[]; contentDescHints: readonly string[]; allowLongFormHints: readonly string[] }
@@ -129,6 +154,8 @@ export const DEFAULT_CONFIG: GuardRulesConfig = {
   hiddenPackages: [],
   favoritePackages: [],
   lockedPackages: [],
+  bankingSafeMode: true,
+  sensitivePackages: [...DEFAULT_SENSITIVE_PACKAGES],
   hasSeenOnboarding: false,
   setupBannerDismissed: false,
   renamedApps: {},

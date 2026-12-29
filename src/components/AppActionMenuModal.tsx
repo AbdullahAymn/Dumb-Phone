@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { isCriticalSystemPackage, type InstalledApp } from '../engine';
+import {
+  isCriticalSystemPackage,
+  isDefaultSensitiveFinancialPackage,
+  type InstalledApp,
+} from '../engine';
 import { useGuardStore } from '../store/useGuardStore';
 import { MONO_FONT, type ThemeTokens } from '../theme/tokens';
 
@@ -22,6 +26,7 @@ export function AppActionMenuModal({
   const removeFavorite = useGuardStore((s) => s.removeFavorite);
   const moveFavorite = useGuardStore((s) => s.moveFavorite);
   const toggleLockedApp = useGuardStore((s) => s.toggleLockedApp);
+  const toggleSensitiveApp = useGuardStore((s) => s.toggleSensitiveApp);
   const toggleHidden = useGuardStore((s) => s.toggleHidden);
   const renameApp = useGuardStore((s) => s.renameApp);
   const addGuardedApp = useGuardStore((s) => s.addGuardedApp);
@@ -47,6 +52,8 @@ export function AppActionMenuModal({
   const favIndex = config.favoritePackages.indexOf(pkg);
   const isLocked = config.lockedPackages.includes(pkg);
   const isGuarded = config.guardedPackages.includes(pkg);
+  const isSensitive =
+    isDefaultSensitiveFinancialPackage(pkg) || config.sensitivePackages.includes(pkg);
   const isHidden = config.hiddenPackages.includes(pkg);
 
   const notify = (msg: string) => {
@@ -97,6 +104,11 @@ export function AppActionMenuModal({
             {isGuarded ? (
               <Text style={[styles.tag, { color: tokens.amber, borderColor: tokens.amber }]}>
                 GUARDED
+              </Text>
+            ) : null}
+            {isSensitive ? (
+              <Text style={[styles.tag, { color: tokens.textPrimary, borderColor: tokens.textPrimary }]}>
+                BANKING SAFE
               </Text>
             ) : null}
             {isProtected ? (
@@ -232,6 +244,29 @@ export function AppActionMenuModal({
               ) : null}
 
               {!isProtected ? (
+                <Pressable
+                  style={[styles.btn, { borderColor: isSensitive ? tokens.textPrimary : tokens.border }]}
+                  onPress={async () => {
+                    const res = await toggleSensitiveApp(pkg);
+                    notify(
+                      res.ok
+                        ? res.sensitive
+                          ? `${displayLabel} marked as Sensitive / Banking Safe.`
+                          : `Removed Sensitive tag from ${displayLabel}.`
+                        : (res.error ?? 'Built-in protected app.')
+                    );
+                    onClose();
+                  }}
+                >
+                  <Text style={[styles.btnText, { color: tokens.textPrimary }]}>
+                    {isSensitive
+                      ? '🛡 Protected Banking / Sensitive App'
+                      : '🛡 Mark as Sensitive / Banking App'}
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              {!isProtected && !isSensitive ? (
                 <Pressable
                   style={[styles.btn, { borderColor: isGuarded ? tokens.amber : tokens.border }]}
                   onPress={async () => {

@@ -41,12 +41,9 @@ export default function OnboardingScreen() {
   const requiredActiveCount = [
     permissions.isDefaultHome,
     permissions.usageStatsGranted,
-    permissions.accessibilityEnabled,
-    permissions.overlayGranted,
   ].filter(Boolean).length;
 
-  const needsRestrictedSettingsHelp =
-    !permissions.accessibilityEnabled || !permissions.notificationListenerGranted;
+  const needsRestrictedSettingsHelp = !permissions.notificationListenerGranted;
 
   const steps: SetupStep[] = [
     {
@@ -65,10 +62,10 @@ export default function OnboardingScreen() {
         : () => DumbPhoneService.openHomeSettingsPage(),
     },
     {
-      title: '2. Usage Access (Screen Time)',
+      title: '2. Usage Access (Screen Time & 15m Social Quota)',
       tag: 'REQUIRED',
       disclosure:
-        'Reads on-device foreground durations since 04:00 AM to display Today’s Screen Time warning.',
+        'Powers today’s Screen Time AND enforces your 15m social media limits safely WITHOUT Accessibility, so InstaPay and banking apps keep working normally.',
       granted: permissions.usageStatsGranted,
       primaryLabel: permissions.usageStatsGranted
         ? 'Review Usage Access'
@@ -76,21 +73,10 @@ export default function OnboardingScreen() {
       onPrimary: () => DumbPhoneService.openUsageAccessSettings(),
     },
     {
-      title: '3. Accessibility Service (15m Limit & Shorts Blocker)',
-      tag: 'REQUIRED',
+      title: '3. Display Over Other Apps (Floating Timer Pill)',
+      tag: 'OPTIONAL',
       disclosure:
-        'Inspects only foreground package transitions and video-player view IDs (YouTube Shorts / Reels) strictly on-device to enforce your limits. Password fields, Phone, Settings, and Emergency apps are ALWAYS ignored. Zero data leaves your phone.',
-      granted: permissions.accessibilityEnabled,
-      primaryLabel: permissions.accessibilityEnabled
-        ? 'Review Accessibility'
-        : 'Open Accessibility Settings',
-      onPrimary: () => DumbPhoneService.openAccessibilitySettings(),
-    },
-    {
-      title: '4. Display Over Other Apps (Floating Timer Pill)',
-      tag: 'REQUIRED',
-      disclosure:
-        'Displays a compact non-blocking monochrome countdown pill while inside guarded social apps.',
+        'Shows a small countdown pill only while inside guarded social apps (automatically hidden before launching banking apps). Disable if a strict bank flags overlay permission.',
       granted: permissions.overlayGranted,
       primaryLabel: permissions.overlayGranted
         ? 'Review Overlay Permission'
@@ -98,10 +84,10 @@ export default function OnboardingScreen() {
       onPrimary: () => DumbPhoneService.openOverlaySettings(),
     },
     {
-      title: '5. Notification Listener (Silent Social Digest)',
+      title: '4. Notification Listener (Silent Social Digest)',
       tag: 'OPTIONAL',
       disclosure:
-        'Silences notifications from guarded social apps and batches them into a local text digest. Calls, alarms, system alerts, and OTP/2FA codes are NEVER blocked.',
+        'Silences notifications from guarded social apps and batches them into a local text digest. Calls, alarms, system alerts, banking apps, and OTP/2FA codes are NEVER blocked.',
       granted: permissions.notificationListenerGranted,
       primaryLabel: permissions.notificationListenerGranted
         ? 'Review Notification Access'
@@ -109,15 +95,29 @@ export default function OnboardingScreen() {
       onPrimary: () => DumbPhoneService.openNotificationListenerSettings(),
     },
     {
-      title: '6. Unrestricted Battery (Prevent Timer Stops)',
+      title: '5. Unrestricted Battery (Prevent Timer Stops)',
       tag: 'RECOMMENDED',
       disclosure:
-        'Prevents aggressive OEM task killers from stopping your active cooldown timer. The service performs zero idle polling.',
+        'Prevents aggressive OEM task killers from stopping your active cooldown timer. Zero idle polling when screen is off.',
       granted: permissions.batteryOptimizationIgnored,
       primaryLabel: permissions.batteryOptimizationIgnored
         ? 'Battery Exemption Active'
         : 'Allow Unrestricted Battery',
       onPrimary: () => DumbPhoneService.requestIgnoreBatteryOptimizations(),
+    },
+    {
+      title: '6. Accessibility Service (Shorts/Reels Blocker Only)',
+      tag: 'OPTIONAL',
+      disclosure:
+        'Keep OFF if you use InstaPay Egypt or banking apps — those apps refuse to open while any third-party Accessibility Service is enabled. Only needed for optional YouTube Shorts / Reels auto-back.',
+      granted: permissions.accessibilityEnabled,
+      primaryLabel: permissions.accessibilityEnabled
+        ? 'Turn Off for InstaPay / Banks'
+        : 'Keep OFF (Recommended)',
+      onPrimary: () =>
+        permissions.accessibilityEnabled
+          ? DumbPhoneService.disableAccessibilityService()
+          : DumbPhoneService.openAccessibilitySettings(),
     },
   ];
 
@@ -137,7 +137,7 @@ export default function OnboardingScreen() {
     <ScreenContainer tokens={tokens}>
       <View style={styles.topRow}>
         <Text style={[styles.progressBadge, { color: tokens.textPrimary, borderColor: tokens.border }]}>
-          REQUIRED SETUP · {requiredActiveCount} OF 4 ACTIVE
+          REQUIRED SETUP · {requiredActiveCount} OF 2 ACTIVE
         </Text>
         <Pressable onPress={() => void refreshDeviceState()} hitSlop={8}>
           <Text style={[styles.refreshText, { color: tokens.textSecondary }]}>Refresh ↻</Text>

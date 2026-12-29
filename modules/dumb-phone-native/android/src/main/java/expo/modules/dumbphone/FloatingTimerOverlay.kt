@@ -14,6 +14,32 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.TextView
+import java.lang.ref.WeakReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * Centralized handle so launching any sensitive/banking app (e.g., InstaPay) can
+ * synchronously detach any active overlay window before the target SplashActivity starts.
+ */
+object FloatingTimerOverlayManager {
+  @Volatile
+  private var activeRef: WeakReference<FloatingTimerOverlay>? = null
+
+  fun register(overlay: FloatingTimerOverlay) {
+    activeRef = WeakReference(overlay)
+  }
+
+  fun unregister(overlay: FloatingTimerOverlay) {
+    if (activeRef?.get() === overlay) {
+      activeRef = null
+    }
+  }
+
+  fun hideImmediately() {
+    activeRef?.get()?.hideNow()
+  }
+}
 
 /**
  * Minimal monochrome floating countdown pill.
@@ -36,6 +62,7 @@ class FloatingTimerOverlay(private val context: Context) {
   fun showOrUpdate(remainingSeconds: Int) {
     if (!Settings.canDrawOverlays(context) || windowManager == null) return
 
+    FloatingTimerOverlayManager.register(this)
     pendingShow = true
     mainHandler.post {
       try {
@@ -101,8 +128,29 @@ class FloatingTimerOverlay(private val context: Context) {
     mainHandler.post { hideInternal() }
   }
 
+  fun hideNow() {
+    pendingShow = false
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+      hideInternal()
+      return
+    }
+    val latch = CountDownLatch(1)
+    mainHandler.post {
+      try {
+        hideInternal()
+      } finally {
+        latch.countDown()
+      }
+    }
+    try {
+      latch.await(150L, TimeUnit.MILLISECONDS)
+    } catch (_: Exception) {
+    }
+  }
+
   private fun hideInternal() {
     pendingShow = false
+    FloatingTimerOverlayManager.unregister(this)
     val view = pillView ?: return
     try {
       windowManager?.removeViewImmediate(view)

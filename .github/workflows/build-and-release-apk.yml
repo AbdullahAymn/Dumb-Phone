@@ -114,25 +114,54 @@ jobs:
           OUT_APK="dist/dumb-phone-${VERSION_NAME}.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "${OUT_APK}"
 
+          BUILD_TOOLS_DIR="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          ALIGNED_APK="${RUNNER_TEMP}/aligned.apk"
+          KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
+
           if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
             echo "Re-signing APK with configured release keystore secret..."
-            KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
             printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
 
-            BUILD_TOOLS_DIR="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-            ALIGNED_APK="${RUNNER_TEMP}/aligned.apk"
             "${BUILD_TOOLS_DIR}/zipalign" -f -p 4 "${OUT_APK}" "${ALIGNED_APK}"
             "${BUILD_TOOLS_DIR}/apksigner" sign \
               --ks "${KEYSTORE_PATH}" \
               --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
               --ks-key-alias "${ANDROID_KEY_ALIAS}" \
               --key-pass "env:ANDROID_KEY_PASSWORD" \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
               --out "${OUT_APK}" \
               "${ALIGNED_APK}"
             "${BUILD_TOOLS_DIR}/apksigner" verify --print-certs "${OUT_APK}"
             rm -f "${KEYSTORE_PATH}" "${ALIGNED_APK}"
           else
-            echo "No ANDROID_KEYSTORE_BASE64 secret configured; keeping Gradle prebuild-signed APK."
+            echo "No ANDROID_KEYSTORE_BASE64 secret configured; generating ephemeral non-debug RSA-2048 release certificate..."
+            export TEMP_KS_PASS="$(openssl rand -base64 24)"
+            keytool -genkeypair -v \
+              -keystore "${KEYSTORE_PATH}" \
+              -alias dumbphone_release \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass:env TEMP_KS_PASS \
+              -keypass:env TEMP_KS_PASS \
+              -dname "CN=Dumb-Phone Release, OU=Mobile, O=AbdullahAymn, C=EG"
+
+            "${BUILD_TOOLS_DIR}/zipalign" -f -p 4 "${OUT_APK}" "${ALIGNED_APK}"
+            "${BUILD_TOOLS_DIR}/apksigner" sign \
+              --ks "${KEYSTORE_PATH}" \
+              --ks-pass "env:TEMP_KS_PASS" \
+              --ks-key-alias dumbphone_release \
+              --key-pass "env:TEMP_KS_PASS" \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --out "${OUT_APK}" \
+              "${ALIGNED_APK}"
+            "${BUILD_TOOLS_DIR}/apksigner" verify --print-certs "${OUT_APK}"
+            unset TEMP_KS_PASS
+            rm -f "${KEYSTORE_PATH}" "${ALIGNED_APK}"
           fi
 
           cd dist

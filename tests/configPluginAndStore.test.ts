@@ -43,7 +43,12 @@ describe('Expo Config Plugin & Guard Store integration', () => {
     const xml: string = plugin.buildAccessibilityServiceXml();
     expect(xml).toContain('android:notificationTimeout="150"');
     expect(xml).toContain('typeWindowStateChanged|typeWindowContentChanged');
+    expect(xml).toContain(
+      'android:packageNames="com.google.android.youtube,com.instagram.android,com.facebook.katana"'
+    );
+    expect(xml).not.toContain('flagRetrieveInteractiveWindows');
     expect(plugin.REQUIRED_PERMISSIONS.some((p: any) => p.name === 'android.permission.USE_BIOMETRIC')).toBe(true);
+    expect(plugin.REQUIRED_PERMISSIONS.some((p: any) => p.name === 'android.permission.FOREGROUND_SERVICE_SPECIAL_USE')).toBe(true);
   });
 
   beforeEach(async () => {
@@ -129,6 +134,32 @@ describe('Expo Config Plugin & Guard Store integration', () => {
 
     await useGuardStore.getState().hydrate();
     expect(useGuardStore.getState().config.hasSeenOnboarding).toBe(true);
+  });
+
+  it('defaults bankingSafeMode ON and permanently exempts InstaPay from guarding', async () => {
+    expect(DEFAULT_CONFIG.bankingSafeMode).toBe(true);
+    expect(useGuardStore.getState().config.bankingSafeMode).toBe(true);
+
+    const guardInstaPay = await useGuardStore
+      .getState()
+      .addGuardedApp('com.egyptianbanks.instapay');
+    expect(guardInstaPay.ok).toBe(false);
+
+    const removeBuiltIn = await useGuardStore
+      .getState()
+      .toggleSensitiveApp('com.egyptianbanks.instapay');
+    expect(removeBuiltIn.ok).toBe(false);
+    expect(removeBuiltIn.sensitive).toBe(true);
+
+    const toggleCustom = await useGuardStore.getState().toggleSensitiveApp('com.bank.app');
+    expect(toggleCustom.ok).toBe(true);
+    expect(toggleCustom.sensitive).toBe(true);
+    expect(useGuardStore.getState().config.sensitivePackages).toContain('com.bank.app');
+
+    await useGuardStore.getState().setBankingSafeMode(false);
+    expect(useGuardStore.getState().config.bankingSafeMode).toBe(false);
+    await useGuardStore.getState().setBankingSafeMode(true);
+    expect(useGuardStore.getState().config.bankingSafeMode).toBe(true);
   });
 
   it('aligns JS store monotonic timestamps to native boot-uptime timeline', async () => {

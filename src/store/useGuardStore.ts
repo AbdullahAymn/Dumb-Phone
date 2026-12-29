@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   DEFAULT_CONFIG,
+  DEFAULT_SENSITIVE_PACKAGES,
   MAX_FAVORITES,
   applyOrQueueRuleChange,
   assertCanGuardOrHide,
@@ -12,6 +13,7 @@ import {
   createInitialRuntimeState,
   ensureCurrentDay,
   isCriticalSystemPackage,
+  isDefaultSensitiveFinancialPackage,
   isExceptionActiveForPackage,
   isVacationActiveNow,
   mutateVacationBreak,
@@ -71,6 +73,7 @@ export interface GuardStoreState {
   setAutoLaunch(enabled: boolean): Promise<void>;
   setPauseOnDailyLimit(enabled: boolean): Promise<void>;
   setNotificationShield(enabled: boolean): Promise<void>;
+  setBankingSafeMode(enabled: boolean): Promise<void>;
   updateRule<
     K extends
       | 'baseQuotaSeconds'
@@ -101,6 +104,9 @@ export interface GuardStoreState {
     packageName: string,
     appLabel: string
   ): Promise<{ ok: boolean; locked?: boolean; error?: string }>;
+  toggleSensitiveApp(
+    packageName: string
+  ): Promise<{ ok: boolean; sensitive: boolean; error?: string }>;
   addGuardedApp(packageName: string): Promise<{ ok: boolean; error?: string }>;
   requestRemoveGuardedApp(packageName: string): Promise<{ appliedImmediately: boolean }>;
   startSessionFromGate(
@@ -243,10 +249,12 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
   permissions: {
     isDefaultHome: false,
     usageStatsGranted: true,
-    accessibilityEnabled: true,
+    accessibilityEnabled: false,
     overlayGranted: true,
     notificationListenerGranted: true,
     batteryOptimizationIgnored: false,
+    developerOptionsEnabled: false,
+    usbDebuggingEnabled: false,
   },
   screenTimeMinutes: 0,
   appUsageToday: [],
@@ -289,12 +297,29 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
           : clockRead.effectiveCumulativeMs;
         const clockOffsetMs = effectiveMono - Date.now();
 
+        const rawSensitive = Array.isArray(parsed.config?.sensitivePackages)
+          ? parsed.config.sensitivePackages
+          : [];
+        const mergedSensitive = Array.from(
+          new Set([...DEFAULT_SENSITIVE_PACKAGES, ...rawSensitive])
+        );
+        const sensitiveSet = new Set(mergedSensitive.map((p) => p.toLowerCase()));
         const mergedConfig: GuardRulesConfig = {
           ...DEFAULT_CONFIG,
           ...parsed.config,
           lockedPackages: Array.isArray(parsed.config?.lockedPackages)
             ? parsed.config.lockedPackages
             : [],
+          bankingSafeMode: parsed.config?.bankingSafeMode ?? true,
+          sensitivePackages: mergedSensitive,
+          guardedPackages: (
+            Array.isArray(parsed.config?.guardedPackages)
+              ? parsed.config.guardedPackages
+              : DEFAULT_CONFIG.guardedPackages
+          ).filter(
+            (p) =>
+              !isDefaultSensitiveFinancialPackage(p) && !sensitiveSet.has(p.toLowerCase())
+          ),
           hasSeenOnboarding: Boolean(parsed.config?.hasSeenOnboarding),
           setupBannerDismissed: Boolean(parsed.config?.setupBannerDismissed),
         };
@@ -361,6 +386,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
           digest,
         });
         await persist(get());
+        void DumbPhoneService.syncGuardServices();
         return;
       } catch {
         // Fall through cleanly to fresh defaults rather than crashing launcher
@@ -393,6 +419,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
       digest,
     });
     await persist(get());
+    void DumbPhoneService.syncGuardServices();
   },
 
   async refreshDeviceState() {
@@ -433,6 +460,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     if (favsChanged) {
       await persist(get(), { preserveNativeRuntime: true });
     }
+    void DumbPhoneService.syncGuardServices();
   },
 
   completeOnboarding() {
@@ -481,6 +509,14 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
       ),
     }));
     await persist(get(), { preserveNativeRuntime: true });
+  },
+
+  async setBankingSafeMode(enabled) {
+    set((s) => ({
+      config: { ...s.config, bankingSafeMode: enabled },
+    }));
+    await persist(get(), { preserveNativeRuntime: true });
+    await DumbPhoneService.syncGuardServices();
   },
 
   async updateRule(key, newValue, nowMonoMs) {
@@ -638,9 +674,51 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
     return { ok: true, locked: !currentlyLocked };
   },
 
+  async toggleSensitiveApp(packageName) {
+    const s = get();
+    const isBuiltIn = isDefaultSensitiveFinancialPackage(packageName);
+    const isCurrentlySensitive =
+      isBuiltIn || s.config.sensitivePackages.includes(packageName);
+
+    if (isCurrentlySensitive && isBuiltIn) {
+      return {
+        ok: false,
+        sensitive: true,
+        error: 'Built-in banking & payment apps stay permanently protected.',
+      };
+    }
+
+    if (isCurrentlySensitive) {
+      set((prev) => ({
+        config: {
+          ...prev.config,
+          sensitivePackages: prev.config.sensitivePackages.filter((p) => p !== packageName),
+        },
+      }));
+      await persist(get(), { preserveNativeRuntime: true });
+      return { ok: true, sensitive: false };
+    }
+
+    set((prev) => ({
+      config: {
+        ...prev.config,
+        sensitivePackages: [...prev.config.sensitivePackages, packageName],
+        guardedPackages: prev.config.guardedPackages.filter((p) => p !== packageName),
+      },
+    }));
+    await persist(get(), { preserveNativeRuntime: true });
+    return { ok: true, sensitive: true };
+  },
+
   async addGuardedApp(packageName) {
     if (isCriticalSystemPackage(packageName)) {
       return { ok: false, error: 'Protected system app cannot be guarded.' };
+    }
+    if (
+      isDefaultSensitiveFinancialPackage(packageName) ||
+      get().config.sensitivePackages.includes(packageName)
+    ) {
+      return { ok: false, error: 'Sensitive banking/payment apps cannot be guarded.' };
     }
     const s = get();
     if (s.config.guardedPackages.includes(packageName)) {
