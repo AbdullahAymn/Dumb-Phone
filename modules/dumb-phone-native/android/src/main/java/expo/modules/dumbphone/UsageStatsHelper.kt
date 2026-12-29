@@ -109,9 +109,9 @@ object UsageStatsHelper {
       }
     }
 
-    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-    val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-    val isActiveNow = (pm?.isInteractive == true) && (km?.isKeyguardLocked == false)
+    val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    val isActiveNow = (powerManager?.isInteractive == true) && (keyguardManager?.isKeyguardLocked == false)
     if (isActiveNow) {
       for ((pkg, started) in activeStartByPkg) {
         if (nowMs > started) {
