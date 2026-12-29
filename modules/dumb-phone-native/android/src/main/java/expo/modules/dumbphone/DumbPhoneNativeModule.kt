@@ -14,6 +14,10 @@ class DumbPhoneNativeModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("DumbPhoneNative")
 
+    OnActivityEntersForeground {
+      UsageGuardService.notifyLauncherForeground(ctx)
+    }
+
     OnActivityResult { _, payload ->
       BiometricAuthHelper.onActivityResult(ctx, payload.requestCode, payload.resultCode)
     }

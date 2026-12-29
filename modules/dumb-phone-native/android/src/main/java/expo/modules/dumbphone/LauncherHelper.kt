@@ -119,6 +119,7 @@ object LauncherHelper {
           val first = activities.firstOrNull()
           if (first != null) {
             launcherApps.startMainActivity(first.componentName, handle, null, null)
+            UsageGuardService.notifyAppLaunched(context, packageName)
             return true
           }
         }
@@ -133,6 +134,7 @@ object LauncherHelper {
       val intent = pm.getLaunchIntentForPackage(packageName) ?: return false
       intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
       launchCtx.startActivity(intent)
+      UsageGuardService.notifyAppLaunched(context, packageName)
       true
     } catch (_: Exception) {
       false

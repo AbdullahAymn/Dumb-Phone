@@ -1,8 +1,11 @@
 package expo.modules.dumbphone
 
+import android.app.KeyguardManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.os.Build
+import android.os.PowerManager
 import java.util.Calendar
 
 data class PackageUsage(
@@ -42,32 +45,78 @@ object UsageStatsHelper {
       return Pair(0, emptyList())
     }
 
+    val activeClassesByPkg = mutableMapOf<String, MutableSet<String>>()
     val activeStartByPkg = mutableMapOf<String, Long>()
     val foregroundMsByPkg = mutableMapOf<String, Long>()
     val event = UsageEvents.Event()
+    val ignoredPackages = setOf(
+      "android",
+      "com.android.systemui",
+      "com.android.keyguard",
+      "com.miui.fashiongallery",
+      "com.heytap.pictorial",
+      "com.samsung.android.dynamiclock"
+    )
 
     while (events.hasNextEvent()) {
       events.getNextEvent(event)
       val pkg = event.packageName ?: continue
       if (pkg == context.packageName) continue
+      val lower = pkg.lowercase()
+      if (ignoredPackages.contains(lower) || lower.contains(".aod") || lower.contains(".biometrics")) {
+        continue
+      }
+
+      val cls = event.className ?: ""
+
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+        event.eventType == UsageEvents.Event.SCREEN_NON_INTERACTIVE
+      ) {
+        for ((activePkg, started) in activeStartByPkg) {
+          if (event.timeStamp > started) {
+            foregroundMsByPkg[activePkg] =
+              (foregroundMsByPkg[activePkg] ?: 0L) + (event.timeStamp - started)
+          }
+        }
+        activeClassesByPkg.clear()
+        activeStartByPkg.clear()
+        continue
+      }
 
       when (event.eventType) {
         UsageEvents.Event.ACTIVITY_RESUMED -> {
-          activeStartByPkg[pkg] = event.timeStamp
+          val set = activeClassesByPkg.getOrPut(pkg) { mutableSetOf() }
+          set.add(cls)
+          if (!activeStartByPkg.containsKey(pkg)) {
+            activeStartByPkg[pkg] = event.timeStamp
+          }
         }
         UsageEvents.Event.ACTIVITY_PAUSED,
         UsageEvents.Event.ACTIVITY_STOPPED -> {
-          val started = activeStartByPkg.remove(pkg) ?: continue
-          if (event.timeStamp > started) {
-            foregroundMsByPkg[pkg] = (foregroundMsByPkg[pkg] ?: 0L) + (event.timeStamp - started)
+          val set = activeClassesByPkg[pkg]
+          if (set != null) {
+            set.remove(cls)
+            if (set.isEmpty()) {
+              activeClassesByPkg.remove(pkg)
+              val started = activeStartByPkg.remove(pkg)
+              if (started != null && event.timeStamp > started) {
+                foregroundMsByPkg[pkg] =
+                  (foregroundMsByPkg[pkg] ?: 0L) + (event.timeStamp - started)
+              }
+            }
           }
         }
       }
     }
 
-    for ((pkg, started) in activeStartByPkg) {
-      if (nowMs > started) {
-        foregroundMsByPkg[pkg] = (foregroundMsByPkg[pkg] ?: 0L) + (nowMs - started)
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+    val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    val isActiveNow = (pm?.isInteractive == true) && (km?.isKeyguardLocked == false)
+    if (isActiveNow) {
+      for ((pkg, started) in activeStartByPkg) {
+        if (nowMs > started) {
+          foregroundMsByPkg[pkg] = (foregroundMsByPkg[pkg] ?: 0L) + (nowMs - started)
+        }
       }
     }
 

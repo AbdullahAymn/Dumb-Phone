@@ -278,4 +278,86 @@ describe('quotaStateMachine', () => {
     expect(nonGuardedSummary.isGuarded).toBe(false);
     expect(nonGuardedSummary.remainingText).toBe('30m used · 2h 0m left');
   });
+
+  it('pauses while phone/keyguard is locked and resumes counting on unlock directly into the same social app', () => {
+    const started = completeGateAndStartSession({
+      packageName: IG,
+      intent: 'message',
+      mode: 'base',
+      runtime: createInitialRuntimeState(DEFAULT_CONFIG, T0_WALL),
+      config: DEFAULT_CONFIG,
+      nowWallMs: T0_WALL,
+      nowMonoMs: T0_MONO,
+    });
+    expect(started.opened).toBe(true);
+
+    // 1. User uses Instagram for 120s -> 780s remaining
+    const usedBeforeLock = tickActiveSession({
+      runtime: started.runtime,
+      config: DEFAULT_CONFIG,
+      elapsedSeconds: 120,
+      isScreenInteractive: true,
+      isKeyguardLocked: false,
+      foregroundPackage: IG,
+      nowWallMs: T0_WALL + 120_000,
+      nowMonoMs: T0_MONO + 120_000,
+    });
+    expect(usedBeforeLock.hardClosed).toBe(false);
+    expect(usedBeforeLock.runtime.activeSession?.remainingSeconds).toBe(780);
+
+    // 2. Screen turns off / keyguard locks for 600s -> 0s deducted
+    const whileScreenOff = tickActiveSession({
+      runtime: usedBeforeLock.runtime,
+      config: DEFAULT_CONFIG,
+      elapsedSeconds: 600,
+      isScreenInteractive: false,
+      isKeyguardLocked: true,
+      foregroundPackage: IG,
+      nowWallMs: T0_WALL + 720_000,
+      nowMonoMs: T0_MONO + 720_000,
+    });
+    expect(whileScreenOff.runtime.activeSession?.remainingSeconds).toBe(780);
+
+    // 3. Screen wakes with keyguard still locked for 5s -> still 0s deducted
+    const whileKeyguardLocked = tickActiveSession({
+      runtime: whileScreenOff.runtime,
+      config: DEFAULT_CONFIG,
+      elapsedSeconds: 5,
+      isScreenInteractive: true,
+      isKeyguardLocked: true,
+      foregroundPackage: IG,
+      nowWallMs: T0_WALL + 725_000,
+      nowMonoMs: T0_MONO + 725_000,
+    });
+    expect(whileKeyguardLocked.runtime.activeSession?.remainingSeconds).toBe(780);
+
+    // 4. User unlocks directly back onto Instagram -> resumes from 780s and drains cleanly to cooldown
+    const resumed = tickActiveSession({
+      runtime: whileKeyguardLocked.runtime,
+      config: DEFAULT_CONFIG,
+      elapsedSeconds: 180,
+      isScreenInteractive: true,
+      isKeyguardLocked: false,
+      foregroundPackage: IG,
+      nowWallMs: T0_WALL + 905_000,
+      nowMonoMs: T0_MONO + 905_000,
+    });
+    expect(resumed.hardClosed).toBe(false);
+    expect(resumed.runtime.activeSession?.remainingSeconds).toBe(600);
+
+    const finished = tickActiveSession({
+      runtime: resumed.runtime,
+      config: DEFAULT_CONFIG,
+      elapsedSeconds: 600,
+      isScreenInteractive: true,
+      isKeyguardLocked: false,
+      foregroundPackage: IG,
+      nowWallMs: T0_WALL + 1_505_000,
+      nowMonoMs: T0_MONO + 1_505_000,
+    });
+    expect(finished.hardClosed).toBe(true);
+    expect(
+      getGuardQuotaState(finished.runtime, DEFAULT_CONFIG, T0_MONO + 1_505_000)
+    ).toBe('MANDATORY_COOLDOWN');
+  });
 });

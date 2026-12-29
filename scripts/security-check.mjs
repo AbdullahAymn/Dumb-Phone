@@ -173,6 +173,12 @@ check(
   usageGuardKt.includes('RECEIVER_NOT_EXPORTED') && usageGuardKt.includes('isSensitiveFinancialPackage'),
   'UsageGuardService uses RECEIVER_NOT_EXPORTED and exempts sensitive financial apps'
 );
+check(
+  usageGuardKt.includes('ACTION_SCREEN_ON') &&
+    usageGuardKt.includes('ACTION_USER_PRESENT') &&
+    usageGuardKt.includes('isKeyguardLocked'),
+  'UsageGuardService listens for ACTION_SCREEN_ON/USER_PRESENT and pauses quota while keyguard locked'
+);
 
 const safetyKt = readText(
   'modules/dumb-phone-native/android/src/main/java/expo/modules/dumbphone/SafetyAllowlist.kt'

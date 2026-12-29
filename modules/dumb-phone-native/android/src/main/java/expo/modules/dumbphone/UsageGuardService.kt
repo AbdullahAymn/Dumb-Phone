@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.app.WallpaperManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
@@ -42,6 +43,24 @@ class UsageGuardService : Service() {
     private const val CHANNEL_ID = "dumb_phone_guard_bg"
     private const val NOTIF_ID = 4109
     private const val REDIRECT_DEBOUNCE_MS = 2_500L
+    private const val COLD_SEED_LOOKBACK_MS = 6L * 60L * 60L * 1000L
+    private const val OVERLAP_MS = 3_000L
+    private const val MAX_DELTA_SEC = 3
+
+    private val TRANSIENT_SYSTEM_PACKAGES = setOf(
+      "android",
+      "com.android.systemui",
+      "com.android.keyguard",
+      "com.miui.fashiongallery",
+      "com.heytap.pictorial",
+      "com.coloros.lockscreenmagazine",
+      "com.samsung.android.dynamiclock",
+      "com.google.android.permissioncontroller",
+      "com.android.permissioncontroller"
+    )
+
+    @Volatile
+    private var activeInstance: UsageGuardService? = null
 
     fun syncServiceState(context: Context) {
       if (LauncherHelper.isUsageStatsGranted(context)) {
@@ -56,6 +75,17 @@ class UsageGuardService : Service() {
       }
     }
 
+    fun notifyAppLaunched(context: Context, packageName: String) {
+      syncServiceState(context)
+      activeInstance?.onAppLaunchedFromLauncher(packageName)
+    }
+
+    fun notifyLauncherForeground(context: Context) {
+      FloatingTimerOverlayManager.hideImmediately()
+      activeInstance?.onLauncherEnteredForeground()
+      syncServiceState(context)
+    }
+
     fun stop(context: Context) {
       try {
         context.stopService(Intent(context, UsageGuardService::class.java))
@@ -66,10 +96,17 @@ class UsageGuardService : Service() {
 
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val circuitBreaker = RedirectCircuitBreaker()
+  private val trackerLock = Any()
   private lateinit var overlay: FloatingTimerOverlay
   private var monitorJob: Job? = null
-  private var currentForegroundPkg: String? = null
-  private var lastQueryMs: Long = 0L
+
+  // Activity-stack tracking preserved across lock/unlock transitions.
+  private val resumedActivities = LinkedHashMap<String, String>()
+  @Volatile
+  private var lastKnownAppPkg: String? = null
+  private var lastMaxEventTimeMs: Long = 0L
+  private val seenAtMaxTimestamp = mutableSetOf<String>()
+
   private var lastRedirectPkg: String? = null
   private var lastRedirectAtMs: Long = 0L
   private var receiverRegistered = false
@@ -80,8 +117,11 @@ class UsageGuardService : Service() {
         Intent.ACTION_SCREEN_OFF -> {
           GuardPreferences.clearBiometricUnlock(this@UsageGuardService)
           FloatingTimerOverlayManager.hideImmediately()
-          stopMonitorLoop()
+          if (!isScreenInteractive()) {
+            stopMonitorLoop()
+          }
         }
+        Intent.ACTION_SCREEN_ON,
         Intent.ACTION_USER_PRESENT -> {
           startMonitorLoopIfEligible()
         }
@@ -91,10 +131,12 @@ class UsageGuardService : Service() {
 
   override fun onCreate() {
     super.onCreate()
+    activeInstance = this
     overlay = FloatingTimerOverlay(this)
     promoteToForeground()
     val filter = IntentFilter().apply {
       addAction(Intent.ACTION_SCREEN_OFF)
+      addAction(Intent.ACTION_SCREEN_ON)
       addAction(Intent.ACTION_USER_PRESENT)
     }
     try {
@@ -117,6 +159,27 @@ class UsageGuardService : Service() {
     }
     startMonitorLoopIfEligible()
     return START_STICKY
+  }
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    syncServiceState(applicationContext)
+    super.onTaskRemoved(rootIntent)
+  }
+
+  private fun onAppLaunchedFromLauncher(packageName: String) {
+    synchronized(trackerLock) {
+      resumedActivities.clear()
+      lastKnownAppPkg = packageName
+    }
+    startMonitorLoopIfEligible()
+  }
+
+  private fun onLauncherEnteredForeground() {
+    synchronized(trackerLock) {
+      resumedActivities.clear()
+      lastKnownAppPkg = SafetyAllowlist.SELF_PACKAGE
+    }
+    lastRedirectPkg = null
   }
 
   private fun promoteToForeground() {
@@ -162,29 +225,45 @@ class UsageGuardService : Service() {
   }
 
   private fun startMonitorLoopIfEligible() {
-    if (!isScreenUnlockedAndInteractive() || !LauncherHelper.isUsageStatsGranted(this)) {
+    if (!isScreenInteractive() || !LauncherHelper.isUsageStatsGranted(this)) {
       stopMonitorLoop()
       return
     }
     if (monitorJob?.isActive == true) return
 
-    lastQueryMs = System.currentTimeMillis() - 600_000L
     var lastTickElapsedMs = SystemClock.elapsedRealtime()
 
     monitorJob = serviceScope.launch {
       while (isActive) {
-        if (!isScreenUnlockedAndInteractive() || !LauncherHelper.isUsageStatsGranted(this@UsageGuardService)) {
+        if (!isScreenInteractive() || !LauncherHelper.isUsageStatsGranted(this@UsageGuardService)) {
           FloatingTimerOverlayManager.hideImmediately()
           break
         }
 
+        // Poll on every iteration (including during keyguard animation) so unlock events are never missed.
         val fg = pollForegroundPackage()
-        val nowElapsedMs = SystemClock.elapsedRealtime()
-        val deltaSec = ((nowElapsedMs - lastTickElapsedMs) / 1000L).toInt().coerceAtLeast(1)
-        lastTickElapsedMs = nowElapsedMs
 
-        if (fg != null) {
-          handleForegroundPackage(fg, deltaSec)
+        if (isKeyguardLocked()) {
+          if (::overlay.isInitialized) {
+            overlay.hide()
+          }
+          // Reset elapsed anchor while locked so lockscreen time is never deducted from quota.
+          lastTickElapsedMs = SystemClock.elapsedRealtime()
+          delay(500L)
+          continue
+        }
+
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val rawDelta = ((nowElapsedMs - lastTickElapsedMs) / 1000L).toInt()
+        if (rawDelta >= 1) {
+          lastTickElapsedMs += rawDelta * 1000L
+          val deltaSec = rawDelta.coerceAtMost(MAX_DELTA_SEC)
+          if (fg != null) {
+            handleForegroundPackage(fg, deltaSec)
+          }
+        } else if (fg != null) {
+          // Immediate post-unlock wakeup: show overlay pill right away without deducting a second early.
+          handleForegroundPackage(fg, deltaSec = 0)
         }
 
         delay(1000L)
@@ -194,37 +273,74 @@ class UsageGuardService : Service() {
 
   @Suppress("InlinedApi")
   private fun pollForegroundPackage(): String? {
-    val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return currentForegroundPkg
-    val nowMs = System.currentTimeMillis()
-    val startMs = (lastQueryMs - 500L).coerceAtLeast(0L)
-    lastQueryMs = nowMs
+    val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+      ?: return synchronized(trackerLock) { resumedActivities.values.lastOrNull() ?: lastKnownAppPkg }
 
-    return try {
-      val events = usm.queryEvents(startMs, nowMs) ?: return currentForegroundPkg
-      val event = UsageEvents.Event()
-      var latestPkg: String? = null
-      while (events.hasNextEvent()) {
-        events.getNextEvent(event)
-        val pkg = event.packageName ?: continue
-        if (pkg == "android" || pkg == "com.android.systemui" || isInputMethodPackage(pkg)) {
-          continue
-        }
-        val isResume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-          event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
-        } else {
-          @Suppress("DEPRECATION")
-          event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
-        }
-        if (isResume) {
-          latestPkg = pkg
-        }
+    val nowMs = System.currentTimeMillis()
+    val wallpaperPkg = currentWallpaperPackage()
+
+    synchronized(trackerLock) {
+      val startMs = if (lastMaxEventTimeMs == 0L) {
+        (nowMs - COLD_SEED_LOOKBACK_MS).coerceAtLeast(0L)
+      } else {
+        (lastMaxEventTimeMs - OVERLAP_MS).coerceAtLeast(0L)
       }
-      if (latestPkg != null) {
-        currentForegroundPkg = latestPkg
+
+      try {
+        val events = usm.queryEvents(startMs, nowMs)
+        if (events != null) {
+          val event = UsageEvents.Event()
+          while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val ts = event.timeStamp
+            if (ts < lastMaxEventTimeMs) continue
+
+            val pkg = event.packageName ?: continue
+            val cls = event.className ?: ""
+            val eventKey = "$pkg/$cls:${event.eventType}"
+
+            if (ts == lastMaxEventTimeMs) {
+              if (!seenAtMaxTimestamp.add(eventKey)) continue
+            } else {
+              lastMaxEventTimeMs = ts
+              seenAtMaxTimestamp.clear()
+              seenAtMaxTimestamp.add(eventKey)
+            }
+
+            if (shouldIgnoreTransientPackage(pkg, wallpaperPkg)) continue
+
+            val componentKey = "$pkg/$cls"
+            val isResume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+              event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+            } else {
+              @Suppress("DEPRECATION")
+              event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+            }
+            val isPauseOrStop = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+              event.eventType == UsageEvents.Event.ACTIVITY_PAUSED ||
+                event.eventType == UsageEvents.Event.ACTIVITY_STOPPED
+            } else {
+              @Suppress("DEPRECATION")
+              event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND
+            }
+
+            when {
+              isResume -> {
+                resumedActivities.remove(componentKey)
+                resumedActivities[componentKey] = pkg
+                lastKnownAppPkg = pkg
+              }
+              isPauseOrStop -> {
+                resumedActivities.remove(componentKey)
+              }
+            }
+          }
+        }
+      } catch (_: Exception) {
+        // Keep last known stack/package safely on transient UsageStatsService errors
       }
-      currentForegroundPkg
-    } catch (_: Exception) {
-      currentForegroundPkg
+
+      return resumedActivities.values.lastOrNull() ?: lastKnownAppPkg
     }
   }
 
@@ -235,7 +351,9 @@ class UsageGuardService : Service() {
       SafetyAllowlist.isCriticalSystemPackage(pkg) ||
       SafetyAllowlist.isSensitiveFinancialPackage(pkg, sensitive)
     ) {
-      if (pkg != SafetyAllowlist.SELF_PACKAGE) {
+      if (pkg == SafetyAllowlist.SELF_PACKAGE) {
+        lastRedirectPkg = null
+      } else {
         GuardPreferences.clearBiometricUnlockIfLeft(this, pkg)
       }
       overlay.hide()
@@ -266,6 +384,10 @@ class UsageGuardService : Service() {
 
     val excRemaining = GuardPreferences.getActiveExceptionRemaining(this, pkg, clock.cumulativeElapsedMs)
     if (excRemaining > 0) {
+      if (deltaSec == 0) {
+        overlay.showOrUpdate(excRemaining)
+        return
+      }
       val nextExc = GuardPreferences.decrementActiveException(this, pkg, clock.cumulativeElapsedMs, deltaSec)
       if (nextExc > 0) {
         overlay.showOrUpdate(nextExc)
@@ -285,6 +407,10 @@ class UsageGuardService : Service() {
 
     val activeRemaining = GuardPreferences.getActiveSessionRemaining(this)
     if (activeRemaining > 0) {
+      if (deltaSec == 0) {
+        overlay.showOrUpdate(activeRemaining)
+        return
+      }
       val nextRemaining = GuardPreferences.decrementActiveSession(this, deltaSec, clock.cumulativeElapsedMs)
       if (nextRemaining > 0) {
         overlay.showOrUpdate(nextRemaining)
@@ -327,6 +453,24 @@ class UsageGuardService : Service() {
     }
   }
 
+  private fun shouldIgnoreTransientPackage(pkg: String, wallpaperPkg: String?): Boolean {
+    val lower = pkg.lowercase()
+    if (TRANSIENT_SYSTEM_PACKAGES.contains(lower)) return true
+    if (wallpaperPkg != null && pkg == wallpaperPkg) return true
+    if (lower.contains(".biometrics") || lower.contains(".aod") || lower.endsWith(".keyguard")) {
+      return true
+    }
+    return isInputMethodPackage(pkg)
+  }
+
+  private fun currentWallpaperPackage(): String? {
+    return try {
+      WallpaperManager.getInstance(this).wallpaperInfo?.packageName
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   private fun isInputMethodPackage(pkg: String): Boolean {
     return try {
       val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return false
@@ -336,10 +480,14 @@ class UsageGuardService : Service() {
     }
   }
 
-  private fun isScreenUnlockedAndInteractive(): Boolean {
+  private fun isScreenInteractive(): Boolean {
     val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+    return pm.isInteractive
+  }
+
+  private fun isKeyguardLocked(): Boolean {
     val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return false
-    return pm.isInteractive && !km.isKeyguardLocked
+    return km.isKeyguardLocked
   }
 
   private fun stopMonitorLoop() {
@@ -351,6 +499,9 @@ class UsageGuardService : Service() {
   }
 
   override fun onDestroy() {
+    if (activeInstance === this) {
+      activeInstance = null
+    }
     stopMonitorLoop()
     if (receiverRegistered) {
       try {
