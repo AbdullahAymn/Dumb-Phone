@@ -16,10 +16,13 @@ class BootReceiver : BroadcastReceiver() {
         MonotonicClockGuard.readAndUpdate(context)
         UsageGuardService.syncServiceState(context)
       }
-      Intent.ACTION_LOCKED_BOOT_COMPLETED,
+      Intent.ACTION_LOCKED_BOOT_COMPLETED -> {
+        MonotonicClockGuard.readAndUpdate(context)
+      }
       Intent.ACTION_TIME_CHANGED,
       Intent.ACTION_TIMEZONE_CHANGED -> {
         MonotonicClockGuard.readAndUpdate(context)
+        UsageGuardService.syncServiceState(context)
       }
     }
   }

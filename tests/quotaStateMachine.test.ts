@@ -276,7 +276,61 @@ describe('quotaStateMachine', () => {
       nowMonoMs: T0_MONO,
     });
     expect(nonGuardedSummary.isGuarded).toBe(false);
-    expect(nonGuardedSummary.remainingText).toBe('30m used · 2h 0m left');
+    expect(nonGuardedSummary.isLocked).toBe(false);
+    expect(nonGuardedSummary.tone).toBe('normal');
+    expect(nonGuardedSummary.remainingText).toBe('30m used');
+  });
+
+  it('keeps non-guarded Home Screen work apps unrestricted during cooldown, exhaustion, and over daily limit', () => {
+    const exhaustedRuntime = {
+      ...createInitialRuntimeState(DEFAULT_CONFIG, T0_WALL),
+      baseQuotaRemainingSeconds: 0,
+      overtimeBurstsUsedToday: DEFAULT_CONFIG.maxOvertimeBursts,
+      cooldownUntilMonoMs: T0_MONO + 900_000,
+    };
+
+    const access = evaluateSocialAccess({
+      packageName: 'com.microsoft.teams',
+      runtime: exhaustedRuntime,
+      config: DEFAULT_CONFIG,
+      nowWallMs: T0_WALL,
+      nowMonoMs: T0_MONO,
+      isVacationActive: false,
+      isExceptionActiveForPkg: false,
+    });
+    expect(access.allowed).toBe(true);
+    expect(access.action).toBe('ALLOW_UNRESTRICTED');
+
+    const summaryUsed = getAppRemainingSummary({
+      packageName: 'com.microsoft.teams',
+      runtime: exhaustedRuntime,
+      config: DEFAULT_CONFIG,
+      exceptions: {},
+      upcomingVacation: null,
+      appUsageToday: [{ packageName: 'com.microsoft.teams', label: 'Teams', usedSeconds: 720 }],
+      screenTimeMinutes: DEFAULT_CONFIG.dailyScreenWarningMinutes + 45,
+      nowWallMs: T0_WALL,
+      nowMonoMs: T0_MONO,
+    });
+    expect(summaryUsed.isGuarded).toBe(false);
+    expect(summaryUsed.isLocked).toBe(false);
+    expect(summaryUsed.tone).toBe('normal');
+    expect(summaryUsed.remainingText).toBe('12m used');
+
+    const summaryUnused = getAppRemainingSummary({
+      packageName: 'com.slack',
+      runtime: exhaustedRuntime,
+      config: DEFAULT_CONFIG,
+      exceptions: {},
+      upcomingVacation: null,
+      appUsageToday: [],
+      screenTimeMinutes: DEFAULT_CONFIG.dailyScreenWarningMinutes + 45,
+      nowWallMs: T0_WALL,
+      nowMonoMs: T0_MONO,
+    });
+    expect(summaryUnused.isLocked).toBe(false);
+    expect(summaryUnused.tone).toBe('normal');
+    expect(summaryUnused.remainingText).toBe('Open');
   });
 
   it('pauses while phone/keyguard is locked and resumes counting on unlock directly into the same social app', () => {

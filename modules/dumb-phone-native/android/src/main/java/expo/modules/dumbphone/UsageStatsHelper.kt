@@ -60,17 +60,10 @@ object UsageStatsHelper {
 
     while (events.hasNextEvent()) {
       events.getNextEvent(event)
-      val pkg = event.packageName ?: continue
-      if (pkg == context.packageName) continue
-      val lower = pkg.lowercase()
-      if (ignoredPackages.contains(lower) || lower.contains(".aod") || lower.contains(".biometrics")) {
-        continue
-      }
-
-      val cls = event.className ?: ""
 
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
-        event.eventType == UsageEvents.Event.SCREEN_NON_INTERACTIVE
+        (event.eventType == UsageEvents.Event.SCREEN_NON_INTERACTIVE ||
+          event.eventType == UsageEvents.Event.KEYGUARD_SHOWN)
       ) {
         for ((activePkg, started) in activeStartByPkg) {
           if (event.timeStamp > started) {
@@ -82,6 +75,15 @@ object UsageStatsHelper {
         activeStartByPkg.clear()
         continue
       }
+
+      val pkg = event.packageName ?: continue
+      if (pkg == context.packageName) continue
+      val lower = pkg.lowercase()
+      if (ignoredPackages.contains(lower) || lower.contains(".aod") || lower.contains(".biometrics")) {
+        continue
+      }
+
+      val cls = event.className ?: ""
 
       when (event.eventType) {
         UsageEvents.Event.ACTIVITY_RESUMED -> {

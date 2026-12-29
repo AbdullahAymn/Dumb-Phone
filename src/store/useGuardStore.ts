@@ -385,7 +385,7 @@ export const useGuardStore = create<GuardStoreState>((set, get) => ({
           batteryLevel,
           digest,
         });
-        await persist(get());
+        await persist(get(), { preserveNativeRuntime: true });
         void DumbPhoneService.syncGuardServices();
         return;
       } catch {

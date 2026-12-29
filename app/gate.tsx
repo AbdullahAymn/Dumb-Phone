@@ -47,6 +47,17 @@ export default function MindfulGateScreen() {
   const [secondsLeft, setSecondsLeft] = useState(initialSeconds);
   const [intent, setIntent] = useState<IntentReason>('message');
   const scaleAnim = useRef(new Animated.Value(0.88)).current;
+  const bypassedRef = useRef(false);
+  const appInfo = installedApps.find((a) => a.packageName === pkg);
+  const isValid = Boolean(validated);
+  const isGuardedPkg = Boolean(pkg && config.guardedPackages.includes(pkg));
+
+  useEffect(() => {
+    if (!isValid || !pkg || isGuardedPkg || bypassedRef.current) return;
+    bypassedRef.current = true;
+    router.replace('/');
+    void DumbPhoneService.launchApp(pkg, appInfo?.profileTag);
+  }, [isValid, pkg, isGuardedPkg, appInfo?.profileTag, router]);
 
   useEffect(() => {
     const loop = Animated.loop(
@@ -89,12 +100,16 @@ export default function MindfulGateScreen() {
     );
   }
 
-  const appInfo = installedApps.find((a) => a.packageName === pkg);
   const label = getDisplayLabel(pkg, appInfo?.label ?? pkg.split('.').pop() ?? pkg);
   const ready = secondsLeft === 0;
   const isBored = intent === 'boredom';
 
   const handleEnter = async (bypassBoredom: boolean) => {
+    if (!config.guardedPackages.includes(pkg)) {
+      router.replace('/');
+      await DumbPhoneService.launchApp(pkg, appInfo?.profileTag);
+      return;
+    }
     if (!ready) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     const res = await startSessionFromGate(pkg, mode, intent, bypassBoredom);

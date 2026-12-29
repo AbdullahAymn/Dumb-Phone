@@ -426,32 +426,17 @@ export function getAppRemainingSummary(params: {
     };
   }
 
-  const totalFromList = appUsageToday.reduce((sum, a) => sum + a.usedSeconds, 0);
-  const totalScreenSeconds = totalFromList > 0 ? totalFromList : screenTimeMinutes * 60;
-  const dailyGoalSeconds = config.dailyScreenWarningMinutes * 60;
-
-  if (dailyGoalSeconds > 0 && totalScreenSeconds > dailyGoalSeconds) {
-    const overMinutes = Math.ceil((totalScreenSeconds - dailyGoalSeconds) / 60);
-    return {
-      isGuarded: false,
-      isLocked: false,
-      usedTodaySeconds,
-      remainingText: `+${overMinutes}m over`,
-      tone: 'critical',
-    };
-  }
-
-  const leftSeconds = Math.max(0, dailyGoalSeconds - totalScreenSeconds);
-  const leftLabel = formatDurationShort(leftSeconds);
   const usedLabel = formatDurationShort(usedTodaySeconds);
-  const tone =
-    dailyGoalSeconds > 0 && totalScreenSeconds / dailyGoalSeconds >= 0.8 ? 'amber' : 'normal';
-
   return {
     isGuarded: false,
     isLocked: false,
     usedTodaySeconds,
-    remainingText: usedTodaySeconds >= 60 ? `${usedLabel} used · ${leftLabel} left` : `${leftLabel} left`,
-    tone,
+    remainingText:
+      usedTodaySeconds >= 60
+        ? `${usedLabel} used`
+        : usedTodaySeconds > 0
+          ? `${usedTodaySeconds}s used`
+          : 'Open',
+    tone: 'normal',
   };
 }

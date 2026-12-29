@@ -10,7 +10,13 @@ import android.service.notification.StatusBarNotification
  * or messages containing OTP / 2FA verification codes.
  */
 class NotificationShieldService : NotificationListenerService() {
+  override fun onListenerConnected() {
+    super.onListenerConnected()
+    UsageGuardService.syncServiceState(this)
+  }
+
   override fun onNotificationPosted(sbn: StatusBarNotification?) {
+    UsageGuardService.syncServiceState(this)
     if (sbn == null) return
     val pkg = sbn.packageName ?: return
     if (SafetyAllowlist.isCriticalSystemPackage(pkg)) return

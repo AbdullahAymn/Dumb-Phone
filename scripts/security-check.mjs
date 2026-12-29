@@ -188,6 +188,19 @@ check(
   'SafetyAllowlist permanently exempts InstaPay Egypt (com.egyptianbanks.instapay)'
 );
 
+const nativeModuleKt = readText(
+  'modules/dumb-phone-native/android/src/main/java/expo/modules/dumbphone/DumbPhoneNativeModule.kt'
+);
+check(
+  nativeModuleKt.includes('OnActivityEntersForeground') &&
+    nativeModuleKt.includes('OnActivityEntersBackground'),
+  'DumbPhoneNativeModule hooks both OnActivityEntersForeground and OnActivityEntersBackground'
+);
+check(
+  prefsKt.includes('startAutoBaseSessionIfNeeded'),
+  'GuardPreferences defines startAutoBaseSessionIfNeeded for background/unlock quota accounting'
+);
+
 console.log(`OWASP & Phone-Safety Audit: ${passes.length} passed, ${errors.length} failed.`);
 for (const p of passes) console.log(`  [PASS] ${p}`);
 if (errors.length > 0) {

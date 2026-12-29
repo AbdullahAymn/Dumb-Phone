@@ -170,12 +170,6 @@ export default function HomeScreen() {
       return;
     }
 
-    if (isExceeded && config.pauseOnDailyLimitExceeded) {
-      setStatusMessage(`Daily limit exceeded — 5s pause active on non-essential apps`);
-      router.push({ pathname: '/gate', params: { pkg: app.packageName, mode: 'base' } });
-      return;
-    }
-
     const ok = await DumbPhoneService.launchApp(app.packageName, app.profileTag);
     if (!ok) {
       setStatusMessage(`Unable to open ${label}. Hold the app to remove or manage it.`);
@@ -238,10 +232,7 @@ export default function HomeScreen() {
             ]}
           >
             <Text style={[styles.alertText, { color: tokens.critical }]}>
-              Daily limit exceeded (+{overMinutes}m).{' '}
-              {config.pauseOnDailyLimitExceeded
-                ? '5s mindful pause active on non-essential apps.'
-                : 'Wrap up non-essential apps.'}
+              Daily limit exceeded (+{overMinutes}m). Home Screen work & essential apps stay open.
             </Text>
           </View>
         ) : isApproaching ? (

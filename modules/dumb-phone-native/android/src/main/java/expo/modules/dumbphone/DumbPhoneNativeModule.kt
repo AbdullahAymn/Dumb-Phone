@@ -18,6 +18,10 @@ class DumbPhoneNativeModule : Module() {
       UsageGuardService.notifyLauncherForeground(ctx)
     }
 
+    OnActivityEntersBackground {
+      UsageGuardService.notifyLauncherBackground(ctx)
+    }
+
     OnActivityResult { _, payload ->
       BiometricAuthHelper.onActivityResult(ctx, payload.requestCode, payload.resultCode)
     }

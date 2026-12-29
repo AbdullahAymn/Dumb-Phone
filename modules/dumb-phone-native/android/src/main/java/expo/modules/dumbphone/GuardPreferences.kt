@@ -18,6 +18,7 @@ object GuardPreferences {
   private const val KEY_DIGEST_JSON = "silent_digest_json"
   private const val KEY_BIOMETRIC_UNLOCKED_PKG = "biometric_unlocked_pkg"
   private const val KEY_BIOMETRIC_GRACE_UNTIL_MS = "biometric_grace_until_elapsed_ms"
+  private const val KEY_LAST_FG_PKG = "last_known_fg_pkg"
   private const val BIOMETRIC_LAUNCH_GRACE_MS = 15_000L
 
   fun prefs(context: Context): SharedPreferences {
@@ -41,6 +42,20 @@ object GuardPreferences {
 
   fun loadSnapshotJson(context: Context): String? {
     return prefs(context).getString(KEY_SNAPSHOT_JSON, null)
+  }
+
+  fun saveLastKnownForegroundPackage(context: Context, pkg: String?) {
+    val editor = prefs(context).edit()
+    if (pkg.isNullOrBlank()) {
+      editor.remove(KEY_LAST_FG_PKG)
+    } else {
+      editor.putString(KEY_LAST_FG_PKG, pkg)
+    }
+    editor.apply()
+  }
+
+  fun loadLastKnownForegroundPackage(context: Context): String? {
+    return prefs(context).getString(KEY_LAST_FG_PKG, null)?.takeIf { it.isNotBlank() }
   }
 
   fun getLockedPackages(context: Context): Set<String> {
@@ -325,6 +340,48 @@ object GuardPreferences {
       val runtime = JSONObject(raw).optJSONObject("runtime") ?: return 0
       val session = runtime.optJSONObject("activeSession") ?: return 0
       session.optInt("remainingSeconds", 0)
+    } catch (_: Exception) {
+      0
+    }
+  }
+
+  @Synchronized
+  fun startAutoBaseSessionIfNeeded(context: Context, pkg: String, nowMonoMs: Long): Int {
+    val raw = loadSnapshotJson(context) ?: return 0
+    return try {
+      val root = JSONObject(raw)
+      val changed = ensureCurrentDayOnRoot(root, nowMonoMs)
+      val runtime = root.optJSONObject("runtime") ?: return 0
+
+      if (!runtime.isNull("cooldownUntilMonoMs")) {
+        val until = runtime.optLong("cooldownUntilMonoMs", 0L)
+        if (until > 0L && nowMonoMs < until) {
+          if (changed) saveSnapshotJson(context, root.toString())
+          return 0
+        }
+      }
+
+      val existing = runtime.optJSONObject("activeSession")
+      val existingRem = existing?.optInt("remainingSeconds", 0) ?: 0
+      if (existing != null && existingRem > 0) {
+        if (changed) saveSnapshotJson(context, root.toString())
+        return existingRem
+      }
+
+      val baseRem = runtime.optInt("baseQuotaRemainingSeconds", 0)
+      if (baseRem <= 0) {
+        if (changed) saveSnapshotJson(context, root.toString())
+        return 0
+      }
+
+      val session = JSONObject()
+        .put("kind", "base")
+        .put("packageName", pkg)
+        .put("remainingSeconds", baseRem)
+        .put("startedAtMonoMs", nowMonoMs)
+      runtime.put("activeSession", session)
+      saveSnapshotJson(context, root.toString())
+      baseRem
     } catch (_: Exception) {
       0
     }
